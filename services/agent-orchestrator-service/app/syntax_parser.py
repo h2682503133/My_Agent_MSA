@@ -447,11 +447,62 @@ def promote_tool_call_blocks(text: str) -> str:
     return (body + "\n\n" if body else "") + "\n".join(lines)
 
 
+# 协议名（`对话:` / `工具调用:` 等）被 <...> / `...` / 代码块包起来的写法。
+# 起因：模型的训练语料里有 DSML、`<tool-call>`、Claude 风格 `<tool_use>` 这类"文本化调用"，
+# 在没有原生 function-calling 通道时会退化成带标记的文本。解析层只认行首协议名，
+# 所以这里先把外层包裹剥掉，正文其它部分（含 `<main>:` 说话人前缀）不动。
+_COMMAND_NAMES = ("工具调用", "对话", "询问", "切换")
+_WRAP_OPEN_RE = re.compile(r"^\s*<\s*(工具调用|对话|询问|切换)\s*[:：]\s*(.*)$")
+_WRAP_CLOSE_RE = re.compile(r"^\s*(?:>|</\s*(?:工具调用|对话|询问|切换)\s*>)\s*$")
+_BACKTICK_LINE_RE = re.compile(
+    r"^\s*(?P<mark>`{1,3}|~{1,3})?\s*(?P<body>(?:工具调用|对话|询问|切换)\s*[:：].*?)\s*(?P=mark)?\s*$"
+)
+_FENCE_ONLY_RE = re.compile(r"^\s*(?:```|~~~)\s*$")
+
+
+def unwrap_command_wrappers(text: str) -> str:
+    """把被 `<...>`/反引号/代码块包裹的协议行还原成裸协议行。没有包裹时原样返回。"""
+    raw = str(text or "")
+    if not raw:
+        return raw
+    lines = raw.splitlines()
+    out: list[str] = []
+    in_tag_wrap = False
+    for line in lines:
+        if in_tag_wrap:
+            if _WRAP_CLOSE_RE.match(line):
+                in_tag_wrap = False
+                continue
+            out.append(line)
+            continue
+        m = _WRAP_OPEN_RE.match(line)
+        if m:
+            name, rest = m.group(1), m.group(2)
+            rest = rest.strip()
+            if rest.endswith(">"):
+                rest = rest[:-1].rstrip()
+                out.append(f"{name}:{rest}" if rest else f"{name}:")
+                continue
+            in_tag_wrap = True
+            out.append(f"{name}:{rest}" if rest else f"{name}:")
+            continue
+        if _FENCE_ONLY_RE.match(line):
+            continue
+        m2 = _BACKTICK_LINE_RE.match(line)
+        if m2 and m2.group("mark"):
+            out.append(m2.group("body").strip())
+            continue
+        out.append(line)
+    return "\n".join(out)
+
+
 def parse_syntax(agent, task):
     raw_text = task.consume_temp_dialog_output()
     raw_text = clean_ai_thinking(raw_text)
     # `<tool-call>…</tool-call>` → 末尾 `工具调用:…`（见 promote_tool_call_blocks）
     raw_text = promote_tool_call_blocks(raw_text)
+    # `<工具调用:…>` / `工具调用:…` / 代码块包裹 → 还原成裸协议行
+    raw_text = unwrap_command_wrappers(raw_text)
     full_text = _normalize_text(raw_text)
 
     reply = full_text

@@ -66,6 +66,27 @@ def main() -> int:
     check("入口处调用", "raw_text = promote_tool_call_blocks(raw_text)" in src_file)
     check("定义了函数", "def promote_tool_call_blocks(" in src_file)
 
+    print("被尖括号/反引号/代码块包裹的协议行")
+    wrap_cases = {
+        "<工具调用:shell|ls -la>": "shell|ls -la",
+        "`工具调用:shell|ls -la`": "shell|ls -la",
+        "```\n工具调用:shell|ls -la\n```": "shell|ls -la",
+    }
+    for src_text, expect in wrap_cases.items():
+        norm = sp.unwrap_command_wrappers(src_text)
+        got = sp._find_command_block(norm, "工具调用", allow_multiline=True)
+        check(f"包裹形态可解析：{src_text.splitlines()[0][:16]}", got == expect, got)
+
+    check("<对话:alice|你好> → 对话指令",
+          sp._find_command_block(sp.unwrap_command_wrappers("<对话:alice|你好>"), "对话") == "alice|你好")
+    check("多行尖括号可解析",
+          sp._find_command_block(sp.unwrap_command_wrappers("<工具调用:shell|\nls -la\n>"),
+                                 "工具调用", allow_multiline=True) == "shell|\nls -la")
+    check("说话人前缀不动",
+          sp.unwrap_command_wrappers("<main>: 我是 main") == "<main>: 我是 main")
+    check("普通文本不动", sp.unwrap_command_wrappers("你好呀") == "你好呀")
+    check("空串安全", sp.unwrap_command_wrappers("") == "")
+
     print()
     if FAILS:
         print(f"FAILED {len(FAILS)}: {FAILS}")

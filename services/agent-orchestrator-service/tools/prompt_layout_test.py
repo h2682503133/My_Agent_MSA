@@ -76,6 +76,31 @@ check("带范围声明", SUMMARY_SCOPE_NOTE in scoped["content"])
 check("正文不变", "早前聊了路由表" in scoped["content"])
 check("role 仍为 system", scoped["role"] == "system")
 
+print("尾部两段的固定提示")
+_cb_src = (SERVICE / "app" / "context_builder.py").read_text(encoding="utf-8")
+check("原始请求提示为「以下是用户在本次任务的原始请求」",
+      '以下是用户在本次任务的原始请求' in _cb_src)
+check("单轮对话提示同一行带「请着重于下面部分」",
+      '以下为本次单轮对话内容，请着重于下面部分' in _cb_src
+      and '以下为本次单轮对话内容\\n' not in _cb_src)
+check("旧的「以下为本次请求对话」已移除", "以下为本次请求对话" not in _cb_src)
+
+
+print("短期记忆窗口提示")
+check("提示文案存在且说明与摘要/长期记忆的关系",
+      "SHORT_TERM_WINDOW_NOTE" in _cb_src and "短期记忆窗口" in _cb_src
+      and "会话摘要" in _cb_src and "长期记忆" in _cb_src)
+check("提示只保留一句说明（不写细指令）",
+      "请先对照这一段" not in _cb_src and "不要重复已经说过的内容" not in _cb_src)
+_lcm_start = _cb_src.index("long_context_message = (")
+_lcm_end = _cb_src.index("\n            )", _lcm_start)
+_lcm = _cb_src[_lcm_start:_lcm_end]
+check("提示插在长期记忆之后、对话历史之前",
+      _lcm.index("memory_messages") < _lcm.index("window_messages") < _lcm.index("shaped_history"),
+      _lcm[:200])
+check("没有历史时不插提示（window_messages 受 shaped_history 控制）",
+      "if shaped_history" in _cb_src)
+
 print("工具记录段文案")
 check("声明为事实且不受免责框限制", "事实记录" in TOOL_LOG_HEADER and "不适用下方历史免责框" in TOOL_LOG_HEADER)
 check("声明优先采信", "优先采信" in TOOL_LOG_HEADER)
@@ -95,10 +120,10 @@ if stmts:
         elif isinstance(node, ast.Name):
             names.append(node.id)
     walk(value)
-    check("顺序 = system→profile→summary→task_memory→tool_log→记忆块→输入",
+    check("顺序 = system→profile→summary→user_input→task_memory→tool_log→记忆块",
           names == ["system_prompt_messages", "profile_messages", "summary_messages",
-                    "task_memory_messages", "tool_log_messages", "long_context_message",
-                    "user_input_messages"], names)
+                    "user_input_messages", "task_memory_messages", "tool_log_messages",
+                    "long_context_message"], names)
 check("免责框只贴在记忆+历史前", "[\"role\": \"system\", \"content\": HISTORY_DISCLAIMER}]" in src.replace("\n", "") or
       "[{\"role\": \"system\", \"content\": HISTORY_DISCLAIMER}]" in src)
 

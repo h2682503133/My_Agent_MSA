@@ -172,16 +172,33 @@ class OpenVikingServerBackend:
         except RuntimeError as e:
             error_msg = str(e)
             if "409" in error_msg or "already exists" in error_msg.lower():
-                stored = self._fetch_key_from_user_service(user_id)
-                if stored:
-                    self._user_api_keys[user_id] = stored
-                    log(f"[user-create] user {user_id} exists, using stored key")
-                    return stored
-                log(f"[user-create] user {user_id} exists, deleting and recreating")
-                self._http_request("DELETE", f"/api/v1/admin/accounts/{account}/users/{user_id}", self.root_api_key)
-                result = self._http_request(
-                    "POST", f"/api/v1/admin/accounts/{account}/users", self.root_api_key,
-                    {"user_id": user_id, "role": "user"},
+                # 用户已存在：**只取 key，绝不删用户**。
+                # 删 OpenViking 用户会连 `user/<uid>/` 整棵子树（memories + sessions）
+                # 一起清空 —— 曾经就是这样把用户记忆删光的，见本文件顶部注释。
+                existing = self._fetch_existing_user_key(user_id, account)
+                lookup_state = "ok" if existing else ""
+                if not existing:
+                    lookup_state, existing = self._lookup_key_in_user_service(user_id)
+                if existing:
+                    self._user_api_keys[user_id] = existing
+                    self._store_key_to_user_service(user_id, existing)
+                    log(f"[user-create] user {user_id} exists, reused existing key (no delete)")
+                    return existing
+                # 到这里：拿不到 key。**无论是"确实没有"还是"user-service 暂时不可用"，都不删用户。**
+                if lookup_state == "unavailable":
+                    log(
+                        f"[user-create] user-service 暂不可用（超时/连接失败），"
+                        f"保守处理：保留 {user_id} 的数据，本轮降级为共享 key"
+                    )
+                    raise RuntimeError(
+                        f"OpenViking user {user_id} exists; key lookup temporarily unavailable"
+                    )
+                log(
+                    f"[user-create] user {user_id} exists but user-service has no stored key; "
+                    "keeping user data intact and falling back to shared key"
+                )
+                raise RuntimeError(
+                    f"OpenViking user {user_id} already exists but its key is unavailable"
                 )
             else:
                 raise
@@ -196,37 +213,87 @@ class OpenVikingServerBackend:
 
         return user_key
 
-    def _fetch_key_from_user_service(self, user_id: str) -> str | None:
-        """从 user-service HTTP 端点获取已存储的 API key。"""
+    def _fetch_existing_user_key(self, user_id: str, account: str) -> str:
+        """从 OpenViking admin 用户列表里取已有用户的 api_key（无损、权威）。
+
+        admin 接口会返回每个用户的 api_key（已验证），所以 409 时完全不需要删用户再重建。
+        任何异常都返回空串，由调用方降级处理。
+        """
+        try:
+            result = self._http_request(
+                "GET", f"/api/v1/admin/accounts/{account}/users", self.root_api_key
+            )
+            for item in result.get("result") or []:
+                if str(item.get("user_id") or "") == str(user_id) and item.get("api_key"):
+                    return str(item["api_key"])
+        except Exception as exc:  # noqa: BLE001
+            log(f"[user-create] admin 用户列表查询失败（{user_id}）: {exc}")
+        return ""
+
+    def _lookup_key_in_user_service(self, user_id: str) -> tuple[str, str]:
+        """向 user-service 查 key，返回 (状态, key)。
+
+        状态：
+          ok          —— 拿到了 key
+          missing     —— 服务明确表示"没有这个 key"（HTTP 404 / ok=false）
+          unavailable —— 连不上/超时/5xx：**只是暂时不可用，不代表没有 key**
+        """
         user_svc_url = getattr(config, "USER_SERVICE_URL", "")
         if not user_svc_url:
-            return None
+            return "unavailable", ""
+        import urllib.error as _ue
+        import urllib.request as _ur
+
+        url = f"{user_svc_url}/openviking_key/{user_id}"
         try:
-            import urllib.request as _ur
-            url = f"{user_svc_url}/openviking_key/{user_id}"
             req = _ur.Request(url, method="GET")
             with _ur.urlopen(req, timeout=5) as resp:
                 data = _json.loads(resp.read().decode("utf-8"))
-                if data.get("ok") and data.get("api_key"):
-                    return data["api_key"]
-        except Exception:
-            pass
-        return None
+                key = str(data.get("api_key") or "")
+                if data.get("ok") and key:
+                    return "ok", key
+                return "missing", ""
+        except _ue.HTTPError as exc:
+            if exc.code == 404:
+                return "missing", ""
+            log(f"[user-create] user-service 查询 {user_id} 返回 HTTP {exc.code}（按暂不可用处理）")
+            return "unavailable", ""
+        except Exception as exc:  # noqa: BLE001
+            # 连接被拒 / 超时 / DNS：user-service 正在重启或过载 —— 绝不能当成"没有 key"
+            log(f"[user-create] user-service 查询 {user_id} 失败（按暂不可用处理）: {exc}")
+            return "unavailable", ""
 
-    def _store_key_to_user_service(self, user_id: str, api_key: str) -> None:
-        """将 API key 存储到 user-service。"""
+    def _fetch_key_from_user_service(self, user_id: str) -> str | None:
+        """兼容旧调用点：只返回 key（拿不到返回 None）。新代码用 _lookup_key_in_user_service。"""
+        return self._lookup_key_in_user_service(user_id)[1] or None
+
+    def _store_key_to_user_service(self, user_id: str, api_key: str) -> bool:
+        """将 API key 存储到 user-service（失败要可见：静默失败会导致下次查不到 key）。
+
+        不带 key 本体进日志；失败重试一次，最终失败只记日志、不抛（存储不是关键路径）。
+        """
         user_svc_url = getattr(config, "USER_SERVICE_URL", "")
         if not user_svc_url:
-            return
-        try:
-            import urllib.request as _ur
-            url = f"{user_svc_url}/openviking_key/{user_id}"
-            body = _json.dumps({"api_key": api_key}).encode("utf-8")
-            req = _ur.Request(url, data=body, method="POST")
-            req.add_header("Content-Type", "application/json")
-            _ur.urlopen(req, timeout=5)
-        except Exception:
-            pass
+            log("[user-create] 未配置 USER_SERVICE_URL，key 只能留在内存缓存里")
+            return False
+        import urllib.request as _ur
+
+        url = f"{user_svc_url}/openviking_key/{user_id}"
+        body = _json.dumps({"api_key": api_key}).encode("utf-8")
+        for attempt in (1, 2):
+            try:
+                req = _ur.Request(url, data=body, method="POST")
+                req.add_header("Content-Type", "application/json")
+                with _ur.urlopen(req, timeout=5) as resp:
+                    resp.read()
+                return True
+            except Exception as exc:  # noqa: BLE001
+                if attempt == 2:
+                    log(
+                        f"[user-create] 保存 {user_id} 的 key 到 user-service 失败"
+                        f"（重试 1 次后仍失败）: {exc}"
+                    )
+        return False
 
     def _resolve_user_token(self, user_id: str) -> str:
         """获取 per-user token（用于 X-OpenViking-User-Key header）。"""
@@ -784,22 +851,51 @@ class OpenVikingServerBackend:
                     session_threshold = config.CONTEXT_SIMILARITY_THRESHOLD
                     global_threshold = config.GLOBAL_SIMILARITY_THRESHOLD
                     hits: list[dict[str, Any]] = []
-                    # 1) 本会话内纯向量检索：find + target_uri 限定 session 目录 + 服务端阈值
                     find_method = getattr(client, "find", None)
-                    if find_method is not None:
-                        session_uri = f"viking://user/{user_id}/sessions/{full_session_id}"
-                        find_result = await self._call_find(
-                            find_method,
-                            query=query,
-                            target_uri=session_uri,
-                            limit=top_k,
-                            threshold=session_threshold,
+                    # 1) 纯向量 find，覆盖三个目标（以前只查 session → peer 记忆永远看不到）：
+                    #    session：本会话上下文
+                    #    用户根：user 级 memories（含 experiences/profile 等）
+                    #    peer 目录：peers/<peer>/memories（preferences/entities/events…）
+                    #    写记忆时 OPENVIKING_PEER_ID_MODE=agent → 新记忆都落在 peer 下。
+                    find_targets: list[str] = [
+                        f"viking://user/{user_id}/sessions/{full_session_id}",
+                        f"viking://user/{user_id}",
+                    ]
+                    peer_id = peer_id_for_agent(agent_id, config.OPENVIKING_PEER_ID_MODE)
+                    if peer_id and config.OPENVIKING_PEER_ENABLED:
+                        find_targets.append(
+                            f"viking://user/{user_id}/peers/{peer_id}/memories"
                         )
-                        if isinstance(find_result, dict):
-                            hits = list(find_result.get("memories", []) or [])
+                    seen_hit_keys: set[str] = set()
+                    if find_method is not None:
+                        for target_uri in find_targets:
+                            try:
+                                find_result = await self._call_find(
+                                    find_method,
+                                    query=query,
+                                    target_uri=target_uri,
+                                    limit=top_k,
+                                    threshold=session_threshold,
+                                )
+                            except Exception as exc:  # noqa: BLE001
+                                debug_log(
+                                    f"find 失败（{target_uri}）: {exc}"
+                                )
+                                continue
+                            if not isinstance(find_result, dict):
+                                continue
+                            for hit in find_result.get("memories", []) or []:
+                                if not isinstance(hit, dict):
+                                    continue
+                                key = str(hit.get("uri") or hit.get("id") or "")
+                                if key and key in seen_hit_keys:
+                                    continue
+                                if key:
+                                    seen_hit_keys.add(key)
+                                hits.append(hit)
 
-                    # 2) 本会话无结果 → 全库 search 兜底（带 session 上下文的意图分析，
-                    #    检索全库，严格阈值；低频触发）
+                    # 2) 三处都无结果 → 全库 search 兜底（带 session 上下文的意图分析，
+                    #    检索全库，严格阈值；低频触发。依赖大模型+embedding，可能失败）
                     if not hits:
                         search_method = getattr(client, "search", None)
                         if search_method is not None:

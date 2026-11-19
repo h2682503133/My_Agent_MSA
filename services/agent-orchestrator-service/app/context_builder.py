@@ -182,6 +182,14 @@ MEMORY_MARKER = "【长期记忆】"
 # 工具执行记录段的结束标记（弹栈时会拼上「【收到返回】」或「【用户插话】」）
 _TOOL_BLOCK_END_MARKERS = ("【收到返回】", "【用户插话】")
 
+# 对话历史前面的「短期记忆窗口」提示。
+# 目的：模型常把历史当成"泛泛的背景资料"。只在历史前点明这是**本次会话最近的窗口**、
+# 更早的内容已转化成摘要与长期记忆 —— 一句话即可，不写细的指令（细节靠模型自己判断）。
+SHORT_TERM_WINDOW_NOTE = (
+    "【短期记忆窗口】\n"
+    "以下是你和用户本次会话最近的几条对话记录（更早的内容已转化成上面的【会话摘要】与【长期记忆】）。"
+)
+
 
 def split_tool_log_block(text: str) -> tuple[str, str]:
     """把 `【本轮已执行的工具】…` 从本轮输入里剥出来：返回 (日志块, 其余正文)。
@@ -1492,7 +1500,7 @@ class ContextBuilder:
             else:
                 prefixed = f"<{caller_id}>" + raw_content
             current_input_messages = [
-                {"role": "system", "content": "以下为本次单轮对话内容"},
+                {"role": "system", "content": "以下为本次单轮对话内容，请着重于下面部分"},
                 {"role": "user", "content": prefixed},
             ]
         # 工具执行记录段（只在真的剥到日志块时注入）
@@ -1554,10 +1562,18 @@ class ContextBuilder:
                 history_rest,
             ) = split_context_messages(history_messages)
             summary_messages = [scope_summary_message(m) for m in summary_messages]
+            shaped_history = shape_history_messages(history_rest, self_id=agent.id)
+            # 对话历史前先给一句"这是短期记忆窗口"的提示（没有历史就不插，避免空提示）
+            window_messages = (
+                [{"role": "system", "content": SHORT_TERM_WINDOW_NOTE}]
+                if shaped_history
+                else []
+            )
             long_context_message = (
                 [{"role": "system", "content": HISTORY_DISCLAIMER}]
                 + memory_messages
-                + shape_history_messages(history_rest, self_id=agent.id)
+                + window_messages
+                + shaped_history
             )
 
         # 群聊判定（用于 @when=group / @when=single）：按当次请求的 session_id / user_id
@@ -1616,12 +1632,12 @@ class ContextBuilder:
             )
             if task_images and image_enabled:
                 user_input_messages = [
-                    {"role": "system", "content": "以下为本次请求对话，请着重于下面部分\n下面是该任务用户原始请求"},
+                    {"role": "system", "content": "以下是用户在本次任务的原始请求"},
                     {"role": "user", "content": user_content, "images": task_images},
                 ]
             elif task_images:
                 user_input_messages = [
-                    {"role": "system", "content": "以下为本次请求对话，请着重于下面部分\n下面是该任务用户原始请求"},
+                    {"role": "system", "content": "以下是用户在本次任务的原始请求"},
                     {"role": "user", "content": user_content + (
                         f"\n\n（用户本次发送了 {len(task_images)} 张图片，"
                         "但系统当前未开启图片接收，图片已被忽略。）"
@@ -1629,7 +1645,7 @@ class ContextBuilder:
                 ]
             else:
                 user_input_messages = [
-                    {"role": "system", "content": "以下为本次请求对话，请着重于下面部分\n下面是该任务用户原始请求"},
+                    {"role": "system", "content": "以下是用户在本次任务的原始请求"},
                     {"role": "user", "content": user_content},
                 ]
 
@@ -1649,21 +1665,22 @@ class ContextBuilder:
         # 只改一处会让"单次调用"和"两阶段调用"的提示词不一致。
         # 顺序即语义 + 缓存：
         #   设定（稳定） → 画像（准稳定） → 会话摘要
+        #   → 用户在本次任务的原始请求
         #   → 任务记忆（对话往返：已转交谁、收到谁的什么回答 —— main_log 的投喂形态）
-        #   → 【本轮工具执行记录】（工具调用与结果）
-        #   → 免责框 + 长期记忆 + 对话历史（回忆，可能过时）→ 本次请求
+        #   → 【本轮工具执行记录】（工具调用与结果 / tool_log）
+        #   → 免责框 + 长期记忆 + 对话历史（回忆，可能过时）
         # 任务记忆与工具记录都是"本任务内真实发生的事实"，必须排在"回忆"之前：
         # 它们不受历史免责框约束，且只**向后追加**；落点在本就每轮变化的长期记忆之前，
-        # 不新增缓存断点。顺序上任务记忆在工具记录之前 —— 先"我跟谁说了什么"，
-        # 再"我调了什么工具、拿到什么结果"。
+        # 不新增缓存断点。顺序：原始请求 → 任务记忆（main_log）→ 工具记录（tool_log），
+        # 先"用户要什么"，再"我跟谁说了什么"，最后"我调了什么工具、拿到什么结果"。
         base_head = (
             system_prompt_messages
             + profile_messages
             + summary_messages
+            + user_input_messages
             + task_memory_messages
             + tool_log_messages
             + long_context_message
-            + user_input_messages
         )
         base_tail = (
             vars_list
