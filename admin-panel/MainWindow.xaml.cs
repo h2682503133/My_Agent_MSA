@@ -45,9 +45,18 @@ public partial class MainWindow : Window
         if (btn == BtnPortForward) NavigateToPortForward();
         else if (btn == BtnDeploy) NavigateToDeploy();
         else if (btn == BtnLLBot) NavigateToLLBot();
+        else if (btn == BtnVrchat) NavigateToVrchat();
         else if (btn == BtnDashboard) NavigateToDashboard();
         else if (btn == BtnBrowser) NavigateToBrowser();
         else if (btn == BtnStandalone) NavigateToStandalone();
+    }
+
+    private MyAgentAdminPanel.Pages.VrchatPage? _vrchatPage;
+
+    private void NavigateToVrchat()
+    {
+        _vrchatPage ??= new MyAgentAdminPanel.Pages.VrchatPage();
+        ContentFrame.Navigate(_vrchatPage);
     }
 
     private void NavigateToPortForward()

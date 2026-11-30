@@ -1769,6 +1769,8 @@ class AgentRuntime:
             # 工具在另一个 pod，读不到 prompt 目录，所以由这里带过去。
             process_max_items=getattr(self._prompt_parts, "process_max_items", 0),
             process_max_chars=getattr(self._prompt_parts, "process_max_chars", 0),
+            # 当前模式透传给工具：VRC 模式下无参 image-view = 看一眼实时画面
+            mode=self.current_mode(),
         )
 
         output = ""

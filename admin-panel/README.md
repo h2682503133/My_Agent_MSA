@@ -184,3 +184,29 @@ admin-panel 启动时也自动解析，**改版本号不用重新编译面板**�
 
 LLBot 启动器 exe 路径（`LlbotExe`，兼容旧字段 `LlbotFolder`）、QQ 路径、WebUI 地址与 token
 保存在 `%LocalAppData%\MyAgentAdminPanel\settings.json`。
+
+## VRChat OSC（VrchatOscService）
+
+- 解析在容器里（services/vrchat-service，HTTP 127.0.0.1:5301/parse），本机只负责发 OSC；
+- **姿态 / 站立 / 表情一律连发**（姿态 8 次、表情 6 次，间隔 50ms）：
+  VRChat 把参数当"状态"采样，单包丢了就没有下一次机会；
+- 表情是循环播放的，必须显式发 0 才停（解析服务 1.5 秒后自动补 0）；
+- 移动/转向/视野用"按住 + 到期归零"的轴模型；
+- 标定：步速 2 m/s、转身 90°/s、抬头 0.06 s/次、左右看 0.8 s。
+
+## 屏幕读取（VrchatScreenService）
+
+OSC 拿不到聊天内容、VRChat 日志里也没有，只能看屏幕：
+
+- `ReadChatInputAsync(pid)`：自动定位 Y 聊天框并读输入内容；
+  先全窗 OCR 找标题「聊天内容」+ 计数器「N / 144」，再对中间区域裁剪 + 3 倍放大精识别；
+- 中/英两个 OCR 引擎各跑一次，按“干净字符比例 + 是否与计数器字数吻合”择优；
+- `SaveCapture(path)` 存截图便于排查；抓取优先 `PrintWindow`（遮挡也能拿到），
+  黑帧时自动退回屏幕抓取（此时要求窗口可见）。
+
+已知限制：
+
+- 游戏内字体有描边/发光，混合中英文（如 `hello你好`）会退化成 `he № 你好`；
+  纯中文或纯英文识别率尚可；
+- 计数器偶尔漏识别（`ExpectedChars` 返回 -1），此时仅靠字符比例择优；
+- 不是实时方案：单次读取约 100–300ms，建议只在聊天框打开时按 1–2Hz 轮询。

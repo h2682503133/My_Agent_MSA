@@ -1,0 +1,129 @@
+<Page x:Class="MyAgentAdminPanel.Pages.VrchatPage"
+      xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      Title="VRChat">
+
+    <Grid Margin="24">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <TextBlock Grid.Row="0" Text="VRChat 渠道"
+                   FontSize="20" FontWeight="Bold" Margin="0,0,0,12"/>
+
+        <!-- 配置 -->
+        <Grid Grid.Row="1" Margin="0,0,0,8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+
+            <TextBlock Grid.Row="0" Grid.Column="0" Text="解析服务：" VerticalAlignment="Center" Margin="0,0,8,6"/>
+            <TextBox   Grid.Row="0" Grid.Column="1" x:Name="TxtParseBase" Height="28" Margin="0,0,12,6"
+                       VerticalContentAlignment="Center" Text="http://127.0.0.1:5301"/>
+
+            <TextBlock Grid.Row="0" Grid.Column="2" Text="OSC 端口：" VerticalAlignment="Center" Margin="0,0,8,6"/>
+            <TextBox   Grid.Row="0" Grid.Column="3" x:Name="TxtOscPort" Height="28" Margin="0,0,0,6"
+                       VerticalContentAlignment="Center" Text="9000"/>
+
+            <TextBlock Grid.Row="1" Grid.Column="0" Text="会话模式：" VerticalAlignment="Center" Margin="0,0,8,6"/>
+            <ComboBox  Grid.Row="1" Grid.Column="1" x:Name="CmbSessionMode" Height="28" Margin="0,0,12,6"
+                       VerticalContentAlignment="Center">
+                <ComboBoxItem Content="independent（独立会话）" Tag="independent" IsSelected="True"/>
+                <ComboBoxItem Content="shared（与 QQ 私聊共用）" Tag="shared"/>
+            </ComboBox>
+
+            <TextBlock Grid.Row="1" Grid.Column="2" Text="用户标识：" VerticalAlignment="Center" Margin="0,0,8,6"/>
+            <TextBox   Grid.Row="1" Grid.Column="3" x:Name="TxtUserId" Height="28" Margin="0,0,0,6"
+                       VerticalContentAlignment="Center" Text="owner"/>
+
+            <TextBlock Grid.Row="2" Grid.Column="0" Text="智能体 ID：" VerticalAlignment="Center" Margin="0,0,8,6"/>
+            <TextBox   Grid.Row="2" Grid.Column="1" x:Name="TxtAgentId" Height="28" Margin="0,0,12,6"
+                       VerticalContentAlignment="Center" ToolTip="留空用默认"/>
+
+            <TextBlock Grid.Row="2" Grid.Column="2" Text="session_id 覆盖：" VerticalAlignment="Center" Margin="0,0,8,6"/>
+            <TextBox   Grid.Row="2" Grid.Column="3" x:Name="TxtSessionId" Height="28" Margin="0,0,0,6"
+                       VerticalContentAlignment="Center" ToolTip="留空按会话模式自动生成"/>
+
+            <TextBlock Grid.Row="3" Grid.Column="0" Text="VRChat 进程：" VerticalAlignment="Center" Margin="0,0,8,0"/>
+            <Grid Grid.Row="3" Grid.Column="1" Margin="0,0,12,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <ComboBox Grid.Column="0" x:Name="CmbPid" Height="28" IsEditable="True"
+                          VerticalContentAlignment="Center"
+                          ToolTip="0 = 自动；点右侧“扫描”可列出当前所有 VRChat 窗口"/>
+                <Button Grid.Column="1" Content="扫描" Width="52" Height="28" Margin="6,0,0,0"
+                        Cursor="Hand" Click="BtnScanPid_Click"/>
+            </Grid>
+
+            <StackPanel Grid.Row="3" Grid.Column="2" Grid.ColumnSpan="2" Orientation="Horizontal">
+                <CheckBox x:Name="ChkShotPush" Content="推送画面" IsChecked="True"
+                          VerticalAlignment="Center" Margin="0,0,10,0"/>
+                <CheckBox x:Name="ChkFrontOnly" Content="仅前台" IsChecked="True"
+                          VerticalAlignment="Center" Margin="0,0,10,0"/>
+                <CheckBox x:Name="ChkHotkey" Content="聊天捕获（Y/Enter）" IsChecked="True"
+                          VerticalAlignment="Center"/>
+            </StackPanel>
+        </Grid>
+
+        <!-- 操作按钮 -->
+        <StackPanel Grid.Row="2" Orientation="Horizontal" Margin="0,0,0,10">
+            <Button x:Name="BtnSave" Content="保存配置" Width="90" Height="30" Margin="0,0,8,0" Cursor="Hand" Click="BtnSave_Click"/>
+            <Button x:Name="BtnStart" Content="启动" Width="70" Height="30" Margin="0,0,8,0" Cursor="Hand" Click="BtnStart_Click"/>
+            <Button x:Name="BtnStop" Content="停止" Width="70" Height="30" Margin="0,0,8,0" Cursor="Hand" IsEnabled="False" Click="BtnStop_Click"/>
+            <Button x:Name="BtnShot" Content="推一帧画面" Width="100" Height="30" Margin="0,0,8,0" Cursor="Hand" Click="BtnShot_Click"/>
+            <Button x:Name="BtnStopAxes" Content="松手（停所有轴）" Width="130" Height="30" Cursor="Hand" Click="BtnStopAxes_Click"/>
+        </StackPanel>
+
+        <!-- 发送区 -->
+        <Grid Grid.Row="3" Margin="0,0,0,8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <TextBox Grid.Column="0" x:Name="TxtSay" Height="30" VerticalContentAlignment="Center"
+                     ToolTip="可以写动作框，例如：你好呀 ⟦vrc:挥手⟧"/>
+            <Button Grid.Column="1" Content="只在本地播放" Width="110" Height="30" Margin="8,0,0,0"
+                    Cursor="Hand" Click="BtnPlayLocal_Click"/>
+            <Button Grid.Column="2" Content="发给 AI" Width="90" Height="30" Margin="8,0,0,0"
+                    Cursor="Hand" Click="BtnSubmit_Click"/>
+        </Grid>
+
+        <!-- 状态 + 日志 -->
+        <Grid Grid.Row="4">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="280"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+
+            <Border Grid.Column="0" Background="#F7F7F9" CornerRadius="6" Padding="12" Margin="0,0,12,0">
+                <StackPanel>
+                    <TextBlock Text="状态" FontWeight="Bold" Margin="0,0,0,8"/>
+                    <TextBlock x:Name="TxtStatusService" Text="解析服务：—" TextWrapping="Wrap" Margin="0,0,0,4"/>
+                    <TextBlock x:Name="TxtStatusOsc" Text="OSC：—" TextWrapping="Wrap" Margin="0,0,0,4"/>
+                    <TextBlock x:Name="TxtStatusShot" Text="画面推送：—" TextWrapping="Wrap" Margin="0,0,0,4"/>
+                    <TextBlock x:Name="TxtStatusChat" Text="聊天捕获：—" TextWrapping="Wrap" Margin="0,0,0,4"/>
+                    <TextBlock x:Name="TxtStatusSession" Text="会话：—" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                    <TextBlock x:Name="TxtLastInput" Text="" TextWrapping="Wrap" FontSize="11" Foreground="#666"/>
+                </StackPanel>
+            </Border>
+
+            <ListBox Grid.Column="1" x:Name="LstLog" FontFamily="Consolas" FontSize="12"/>
+        </Grid>
+
+        <TextBlock Grid.Row="5" x:Name="TxtHint" Margin="0,8,0,0" Foreground="#777"
+                   Text="提示：Y 打开聊天框 → 打字 → Enter 提交；说话内容里含“看看/什么样”等会自动附截图。"/>
+    </Grid>
+</Page>

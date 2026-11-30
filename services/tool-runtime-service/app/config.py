@@ -190,3 +190,6 @@ TOOL_CATALOG_PATH = os.getenv("TOOL_CATALOG_PATH", "")
 TOOL_PROVIDERS = os.getenv("TOOL_PROVIDERS", "")
 # 目录/实现不一致时是否启动失败（迁移期默认宽松，挂载与注入就位后改 true）
 TOOL_CATALOG_STRICT = env_bool("TOOL_CATALOG_STRICT", False)
+
+# ---- VRChat 实时画面（image-view 无参时读取）----
+VRC_SHOT_URL = (os.environ.get("VRC_SHOT_URL") or "").strip()

@@ -71,6 +71,9 @@
                 <Button x:Name="BtnBrowser" Content="🌐 浏览器环境"
                         Style="{StaticResource NavButton}" Click="NavButton_Click"/>
 
+                <Button x:Name="BtnVrchat" Content="🥽 VRChat"
+                        Style="{StaticResource NavButton}" Click="NavButton_Click"/>
+
                 <Button x:Name="BtnDashboard" Content="📊 Dashboard"
                         Style="{StaticResource NavButton}" Click="NavButton_Click"/>
             </StackPanel>

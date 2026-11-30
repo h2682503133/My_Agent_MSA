@@ -186,7 +186,13 @@ async def main():
                                 flush=True,
                             )
                             # 连续发送失败 = 疑似掉线边沿：退订，让调度器换后端（不用心跳）
-                            fail_streak += 1
+                            #
+                            # 但只有「连接层确实在线」时才不计数：
+                            # 单条消息推不出去（例如目标用户不存在 / 拿不到用户信息）是**该事件的
+                            # 问题**，不代表 QQ 掉线。之前把这种失败也累计，3 条假目标就把自己
+                            # 判定成离线并退订，导致「能发不能收」。
+                            if not bridge.is_qq_online():
+                                fail_streak += 1
                             if fail_streak >= int(config.OFFLINE_SEND_FAILURES or 3):
                                 fail_streak = 0
                                 await on_qq_offline()

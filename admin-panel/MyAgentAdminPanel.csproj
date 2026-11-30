@@ -2,10 +2,12 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0-windows</TargetFramework>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>
+    <!-- 离线环境：NuGet 审计要访问 nuget.org，连不上会报 NU1900 警告 -->
+    <NuGetAudit>false</NuGetAudit>
     <AssemblyName>MyAgentAdminPanel</AssemblyName>
     <RootNamespace>MyAgentAdminPanel</RootNamespace>
   </PropertyGroup>

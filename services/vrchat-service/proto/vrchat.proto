@@ -1,0 +1,55 @@
+syntax = "proto3";
+
+package vrchat.v1;
+
+// VRChat 渠道的「解析」服务：只做文本 → 动作，不碰 OSC/网络。
+// Windows 侧（admin-panel）负责把动作落地成 OSC。
+
+message PingRequest {}
+
+message PingResponse {
+  bool ok = 1;
+  string version = 2;
+  string error = 3;
+}
+
+message ParseRequest {
+  string text = 1;       // 模型正文，可能含 ⟦vrc:…⟧
+  string avatar_id = 2;  // 可选：用于姿态名解析
+}
+
+message Action {
+  string name = 1;       // move/turn/jump/stop/emote/pose/stand
+  string args_json = 2;  // 该动作的参数（JSON 字符串，随动作类型不同）
+}
+
+message ParseResponse {
+  string text = 1;         // 去掉 ⟦⟧ 后的正文
+  repeated Action actions = 2;
+  repeated string unknown = 3;  // 未识别的块（当作旁白）
+  string error = 4;
+}
+
+message PoseEntry {
+  int32 id = 1;
+  string name = 2;
+  repeated string keywords = 3;
+  bool radial = 4;
+}
+
+message ListPosesRequest {
+  string avatar_id = 1;
+}
+
+message ListPosesResponse {
+  repeated PoseEntry poses = 1;
+  int32 stand_id = 2;
+  int32 sit_id = 3;
+  string error = 4;
+}
+
+service VrchatService {
+  rpc Ping(PingRequest) returns (PingResponse);
+  rpc Parse(ParseRequest) returns (ParseResponse);
+  rpc ListPoses(ListPosesRequest) returns (ListPosesResponse);
+}

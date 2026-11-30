@@ -1,0 +1,18 @@
+{
+  "parseBase": "http://127.0.0.1:5301",
+  "oscHost": "127.0.0.1",
+  "oscPort": 9000,
+  "sessionMode": "shared",
+  "userId": "2195239690",
+  "agentId": "main",
+  "sessionIdOverride": "qq_2195239690",
+  "vrchatProcessId": 77364,
+  "userProcessId": 65848,
+  "replyPollMs": 1000,
+  "enableShotPush": true,
+  "shotOnlyWhenForeground": true,
+  "shotPushFps": 1,
+  "attachShotAlways": true,
+  "shotMaxWidth": 1280,
+  "shotJpegQuality": 82
+}

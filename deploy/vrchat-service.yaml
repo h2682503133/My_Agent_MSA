@@ -1,0 +1,95 @@
+# vrchat-service：VRChat 渠道的解析 + 投递服务
+# 部署：
+#   kubectl create configmap vrchat-poses -n agent --from-file=poses.json=config/vrc/poses.json --dry-run=client -o yaml | kubectl apply -f -
+#   kubectl apply -f deploy/vrchat-service.yaml
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vrchat-service
+  namespace: agent
+  labels:
+    app: vrchat-service
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: vrchat-service
+  template:
+    metadata:
+      labels:
+        app: vrchat-service
+    spec:
+      containers:
+        - name: vrchat-service
+          image: agent/vrchat-service:v1.2
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: grpc
+              containerPort: 5300
+            - name: http
+              containerPort: 5301
+          env:
+            - name: SCHEDULER_TARGET
+              value: task-scheduler-service.agent.svc.cluster.local:5100
+            - name: VRCHAT_CHANNEL
+              value: vrchat
+            - name: VRCHAT_SESSION_MODE
+              value: independent
+            - name: VRCHAT_USER_ID
+              value: owner
+            - name: VRCHAT_SUBSCRIBER_ID
+              value: vrchat-1
+            - name: VRCHAT_SUBSCRIBER_PRIORITY
+              value: "80"
+            - name: VRCHAT_GRPC_LISTEN
+              value: 0.0.0.0:5300
+            - name: VRCHAT_HTTP_LISTEN
+              value: 0.0.0.0:5301
+            - name: VRCHAT_POSES_PATH
+              value: /service/config/vrc/poses.json
+          volumeMounts:
+            - name: poses
+              mountPath: /service/config/vrc
+              readOnly: true
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 30
+          resources:
+            requests:
+              cpu: 50m
+              memory: 96Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+      volumes:
+        - name: poses
+          configMap:
+            name: vrchat-poses
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: vrchat-service
+  namespace: agent
+  labels:
+    app: vrchat-service
+spec:
+  selector:
+    app: vrchat-service
+  ports:
+    - name: grpc
+      port: 5300
+      targetPort: grpc
+    - name: http
+      port: 5301
+      targetPort: http

@@ -1,0 +1,4 @@
+{
+  "_comment": "本机开发用：渠道服务的调度器地址。集群部署用环境变量 SCHEDULER_TARGET，不需要此文件。",
+  "schedulerTarget": "127.0.0.1:5100"
+}

@@ -69,6 +69,7 @@ class ToolRuntimeClient:
         agent_id: str = "",
         process_max_items: int = 0,
         process_max_chars: int = 0,
+        mode: str = "",
     ):
         """流式执行工具。
 
@@ -90,6 +91,7 @@ class ToolRuntimeClient:
                 args=args,
                 kwargs={
                     "user_id": str(user_id or "default"),
+                "mode": str(mode or ""),
                     "session_id": str(session_id or ""),
                     "agent_id": str(agent_id or ""),
                     "workspace_scope": "user",

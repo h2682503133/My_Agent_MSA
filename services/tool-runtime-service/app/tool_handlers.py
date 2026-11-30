@@ -246,11 +246,87 @@ def _send_image_by_url(ctx: ToolContext) -> str:
     return ctx.service._send_image_by_url(image_url=image_url)
 
 
+VRC_ALIASES = {"vrc", "vrchat", "vrc画面", "画面", "实时画面", "看画面"}
+
+_IMG_EXTS = (
+    ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".heic", ".avif",
+)
+
+
+def _looks_like_hint(text: str) -> bool:
+    """判断某个参数是“想看什么”而不是图片地址。
+
+    地址的特征：有路径分隔符 / 盘符 / 图片扩展名 / http(s) 前缀。
+    其余（尤其是纯中文短句，如“看我的姿态”）一律当需求方向。
+    """
+    t = (text or "").strip()
+    if not t:
+        return False
+    low = t.lower()
+    if low.startswith(("http://", "https://")):
+        return False
+    if "/" in t or "\\" in t or ":" in t:
+        return False
+    if low.endswith(_IMG_EXTS):
+        return False
+    return True
+
+
 def _image_view(ctx: ToolContext) -> str:
-    target = ctx.first("path", "url", "image", index=0)
-    hint = str(ctx.kwargs.get("hint") or ctx.kwargs.get("focus") or ctx.kwargs.get("需求方向") or "").strip()
-    if not hint:
-        hint = ctx.positional(1)
+    """看一眼图片。
+
+    兼容三种写法（AI 常把“方向”当第一个参数写，历史 bug 会把方向当路径）：
+
+        image-view|VRC|看我的姿态      ← 第 1 参 VRC = 取实时画面
+        image-view|看我的姿态|VRC      ← 第 2 参 VRC 也认
+        image-view|uploads/images/a.jpg|姿态
+
+    VRC 模式下如果只给了方向（没给地址），自动取渠道服务里的最新画面。
+    """
+    from app import config as _config
+
+    mode = str(ctx.kwargs.get("mode") or "").strip().lower()
+    vrc_url = getattr(_config, "VRC_SHOT_URL", "") or ""
+
+    # kwargs 显式指定优先
+    target = str(ctx.kwargs.get("path") or ctx.kwargs.get("url") or ctx.kwargs.get("image") or "").strip()
+    hint = str(
+        ctx.kwargs.get("hint")
+        or ctx.kwargs.get("focus")
+        or ctx.kwargs.get("需求方向")
+        or ""
+    ).strip()
+
+    # 位置参数里先把 VRC 标记摘出来（出现在哪个位置都认）
+    rest: list[str] = []
+    vrc_flagged = False
+    for arg in list(ctx.args):
+        token = str(arg or "").strip()
+        if not token:
+            continue
+        if token.lower() in VRC_ALIASES:
+            vrc_flagged = True
+            continue
+        rest.append(token)
+
+    if not target and rest:
+        first = rest[0]
+        if _looks_like_hint(first) and (vrc_flagged or mode == "vrc" or not rest[1:]):
+            # 第一个位置是“方向”而不是地址
+            hint = hint or first
+            rest = rest[1:]
+        else:
+            target = first
+            rest = rest[1:]
+
+    if rest:
+        extra = " ".join(rest).strip()
+        hint = f"{hint} {extra}".strip() if hint else extra
+
+    # VRC 模式：没给地址（或被标了 VRC）→ 取实时画面
+    if not target and (vrc_flagged or mode == "vrc"):
+        target = vrc_url
+
     return ctx.service._image_view(target=target, root=ctx.root, hint=hint)
 
 
