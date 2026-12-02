@@ -135,24 +135,43 @@ class ProviderClient:
                 "retry_after": wait_seconds,
             }
 
-        body: dict[str, Any] = {
-            "model": profile.get("model", ""),
-            "prompt": prompt,
-            "n": max(int(n or 1), 1),
-        }
-        if decision.size:
-            body["size"] = decision.size
+        gemini = self._is_gemini_image(profile)
+        if gemini:
+            body = self._gemini_image_body(profile, prompt, decision)
+            merged: dict[str, Any] = {}
+            for source in (profile.get("model_params") or {}, params or {}):
+                if isinstance(source, dict):
+                    for key, value in source.items():
+                        if value is None or value == "":
+                            continue
+                        merged[str(key)] = value
+            # Gemini 原生体里不塞 OpenAI 的 prompt/size/n，避免接口报未知字段
+            merged.pop("response_format", None)
+            merged.pop("model", None)
+            merged.pop("prompt", None)
+            merged.pop("size", None)
+            merged.pop("n", None)
+            for key, value in merged.items():
+                body.setdefault(key, value)
+        else:
+            body = {
+                "model": profile.get("model", ""),
+                "prompt": prompt,
+                "n": max(int(n or 1), 1),
+            }
+            if decision.size:
+                body["size"] = decision.size
 
-        # model_params（profile 级）→ 本调用 params（覆盖）→ 只保留 key/value 字符串
-        merged: dict[str, Any] = {}
-        for source in (profile.get("model_params") or {}, params or {}):
-            if isinstance(source, dict):
-                for key, value in source.items():
-                    if value is None or value == "":
-                        continue
-                    merged[str(key)] = value
-        for key, value in merged.items():
-            body.setdefault(key, value)
+            # model_params（profile 级）→ 本调用 params（覆盖）→ 只保留 key/value 字符串
+            merged: dict[str, Any] = {}
+            for source in (profile.get("model_params") or {}, params or {}):
+                if isinstance(source, dict):
+                    for key, value in source.items():
+                        if value is None or value == "":
+                            continue
+                        merged[str(key)] = value
+            for key, value in merged.items():
+                body.setdefault(key, value)
 
         url = str(profile.get("api_url") or "").strip()
         if not url:
@@ -160,6 +179,12 @@ class ProviderClient:
         method = str(profile.get("method") or "POST").upper()
         headers = self._base_headers(profile)
         headers.setdefault("Content-Type", "application/json")
+        if gemini:
+            # Gemini 用 x-goog-api-key，不走 Authorization
+            headers.pop("Authorization", None)
+            key = str(profile.get("api_key") or "").strip()
+            if key:
+                headers["x-goog-api-key"] = key
 
         response = self._request(method, url, headers, body)
         status = getattr(response, "status_code", 0)
@@ -185,6 +210,8 @@ class ProviderClient:
             }
 
         urls: list[str] = []
+        if gemini:
+            urls = self._parse_gemini_images(data)
         items = []
         if isinstance(data, dict):
             for key in ("data", "images", "output"):
@@ -363,6 +390,85 @@ class ProviderClient:
             headers["Authorization"] = f"{auth_scheme} {api_key}"
 
         return headers
+
+    # ── Gemini 原生生图（generateContent + inlineData）──────────────────
+    @staticmethod
+    def _is_gemini_image(profile: dict[str, Any]) -> bool:
+        style = str(profile.get("image_style") or "").strip().lower()
+        provider = str(profile.get("provider") or "").strip().lower()
+        return style == "gemini" or provider in {"gemini", "gemini_native"}
+
+    @staticmethod
+    def _aspect_from_size(size: str) -> str:
+        """'1024x768' → '4:3'；认不出来就回 1:1。"""
+        text = str(size or "").lower().replace('×', 'x').strip()
+        if 'x' not in text:
+            return '1:1'
+        try:
+            w, h = (int(float(part)) for part in text.split('x')[:2])
+        except Exception:
+            return '1:1'
+        if w <= 0 or h <= 0:
+            return '1:1'
+        ratio = w / h
+        for label, target in (('1:1', 1.0), ('4:3', 4 / 3), ('3:4', 3 / 4),
+                              ('16:9', 16 / 9), ('9:16', 9 / 16)):
+            if abs(ratio - target) < 0.06:
+                return label
+        return '1:1'
+
+    def _gemini_image_body(self, profile: dict[str, Any], prompt: str, decision) -> dict[str, Any]:
+        image_size = str(profile.get("image_size") or "").strip()
+        if not image_size:
+            # 由 size 推断档位：长边 <=1024 → 1K，<=2048 → 2K，其他 4K
+            longest = 1024
+            try:
+                longest = max(int(float(v)) for v in
+                              str(decision.size or profile.get("default_size") or "1024").lower()
+                              .replace('×', 'x').split('x')[:2])
+            except Exception:
+                pass
+            image_size = '1K' if longest <= 1024 else ('2K' if longest <= 2048 else '4K')
+
+        image_config: dict[str, Any] = {
+            "aspectRatio": self._aspect_from_size(decision.size or profile.get("default_size") or ''),
+            "imageSize": image_size,
+        }
+        image_config.update(profile.get("image_config") or {})
+
+        generation_config: dict[str, Any] = {
+            "responseModalities": list(profile.get("response_modalities") or ["IMAGE"]),
+            "imageConfig": image_config,
+        }
+        generation_config.update(profile.get("generation_config") or {})
+
+        body: dict[str, Any] = {
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": generation_config,
+        }
+        for key, value in (profile.get("body_extra") or {}).items():
+            body.setdefault(str(key), value)
+        return body
+
+    @staticmethod
+    def _parse_gemini_images(data: dict[str, Any]) -> list[str]:
+        urls: list[str] = []
+        candidates = data.get("candidates")
+        if not isinstance(candidates, list):
+            return urls
+        for candidate in candidates:
+            if not isinstance(candidate, dict):
+                continue
+            parts = ((candidate.get("content") or {}).get("parts")) or []
+            for part in parts:
+                if not isinstance(part, dict):
+                    continue
+                inline = part.get("inlineData") or part.get("inline_data") or {}
+                b64 = inline.get("data") if isinstance(inline, dict) else ""
+                mime = (inline.get("mimeType") or inline.get("mime_type") or "image/png") if isinstance(inline, dict) else "image/png"
+                if b64:
+                    urls.append(f"data:{mime};base64,{b64}")
+        return urls
 
     # ── 统一采样参数（canonical）：用户只需在 model_params 顶层写这些键，
     #    按 provider 自动适配重排（ollama → options 嵌套；openai → 顶层）──

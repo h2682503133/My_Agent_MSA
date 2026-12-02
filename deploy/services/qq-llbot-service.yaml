@@ -34,7 +34,7 @@ spec:
             value: "3"
       containers:
         - name: qq-llbot-service
-          image: agent/qq-llbot-service:v1.1
+          image: agent/qq-llbot-service:v1.2
           imagePullPolicy: Always
           env:
             - name: QQ_LLBOT_CONFIG_PATH

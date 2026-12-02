@@ -156,7 +156,7 @@
 
 ```bash
 cd tool-runtime-service
-docker build --no-cache --progress=plain -t agent/tool-runtime-service:v1.2 .
+docker build --no-cache --progress=plain -t agent/tool-runtime-service:v1.5-inline .
 ```
 
 版本号由 `deploy/release.json` 统一管理：改版本用 `python -X utf8 deploy/release.py bump tool-runtime-service`，它会同时同步 yaml / apply 脚本 / gen_protos 默认值 / README；`deploy/release.py check` 会在部署前拦住漂移。
@@ -166,8 +166,8 @@ docker build --no-cache --progress=plain -t agent/tool-runtime-service:v1.2 .
 如果是本地 kind / Docker Desktop，并且 YAML 使用 `imagePullPolicy: Never`：
 
 ```bash
-docker save agent/tool-runtime-service:v1.2 | docker exec -i desktop-control-plane ctr -n k8s.io images import -
-docker save agent/tool-runtime-service:v1.2 | docker exec -i desktop-worker ctr -n k8s.io images import -
+docker save agent/tool-runtime-service:v1.5-inline | docker exec -i desktop-control-plane ctr -n k8s.io images import -
+docker save agent/tool-runtime-service:v1.5-inline | docker exec -i desktop-worker ctr -n k8s.io images import -
 ```
 
 ## 部署

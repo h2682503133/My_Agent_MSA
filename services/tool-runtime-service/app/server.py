@@ -458,7 +458,9 @@ class ToolRuntimeService(tool_runtime_pb2_grpc.ToolRuntimeServicer):
             parts.append("落盘失败（不影响发图）：" + failed_saves[0])
         # 完整原图链接也给模型（它可能需要引用/记录）。明确说明这是资料，
         # 不是让它把链接当文字复述给用户 —— 发图已经由事件通道完成。
-        links = list(result.get("urls") or [])
+        # 只回传真正的远程链接；内联 data URL（几 MB base64）不进文本，
+        # 否则会把工具结果撑成几 MB，进而撞上 orchestrator 那一跳的 gRPC 上限。
+        links = [u for u in (result.get("urls") or []) if not str(u).startswith("data:")]
         if links:
             parts.append(
                 "原图链接（供你参考，图片已发出，不要把链接原文当消息发送）：\n"
