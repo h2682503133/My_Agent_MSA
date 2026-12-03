@@ -186,7 +186,15 @@ class ProviderClient:
             if key:
                 headers["x-goog-api-key"] = key
 
-        response = self._request(method, url, headers, body)
+        try:
+            response = self._request(method, url, headers, body)
+        except ProviderHTTPError as exc:
+            return {
+                "urls": [],
+                "provider": profile.get("provider", ""),
+                "model": profile.get("model", ""),
+                "error": str(exc),
+            }
         status = getattr(response, "status_code", 0)
         try:
             data = response.json()
@@ -817,12 +825,19 @@ class ProviderClient:
                     )
 
                 if response.status_code < 500:
-                    response.raise_for_status()
+                    if response.status_code >= 400:
+                        # 4xx 是参数/权限问题，重试也没用；把响应体原样带出去，
+                        # 否则调用方只能看到 "400 Client Error: Bad Request"。
+                        raise ProviderHTTPError(
+                            f"HTTP {response.status_code}: {response.text[:1000]}"
+                        )
                     return response
 
                 debug_log(f"model provider returned {response.status_code}, attempt {attempt + 1}/{max_attempts}")
-                last_exc = RuntimeError(f"{response.status_code} {response.text}")
+                last_exc = RuntimeError(f"{response.status_code} {response.text[:1000]}")
 
+            except ProviderHTTPError:
+                raise
             except Exception as exc:
                 last_exc = exc
                 debug_log(f"model request exception, attempt {attempt + 1}/{max_attempts}: {exc}")
@@ -831,6 +846,10 @@ class ProviderClient:
                 time.sleep(retry_delay)
 
         raise RuntimeError(str(last_exc) if last_exc else "model request failed")
+
+
+class ProviderHTTPError(RuntimeError):
+    """上游返回 4xx：消息里带响应体，便于上层把原因回给模型。"""
 
 
 provider_client = ProviderClient()
