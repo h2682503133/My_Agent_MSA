@@ -164,7 +164,60 @@ def strip_self_prefix(text: str, agent_id: str) -> str:
     return body.strip()
 
 
+# 模型有时把协议名/整条指令包进 markdown 强调符：
+#   **工具调用:web-search|关键词|10**      **对话:target|content**
+#   **工具调用**:x          *工具调用:x*       __对话:y__
+# 这些写法会让行首解析失配，退化成 inline 匹配，并把结尾的 ** 吃进参数。
+_PROTO_WORDS = r"工具调用|对话|询问|切换|模式|定时任务|世界书"
+_EMPH = r"(?:\*{1,3}|_{1,3})"
+# 协议名前面的强调符：**工具调用:  ->  工具调用:
+_EMPH_BEFORE_PROTO_RE = re.compile(rf"{_EMPH}\s*(?=(?:{_PROTO_WORDS})\s*[:：])")
+# 协议名后面、冒号前面的强调符：工具调用**:  ->  工具调用:
+_EMPH_AFTER_PROTO_RE = re.compile(rf"({_PROTO_WORDS})\s*{_EMPH}\s*(?=[:：])")
+# 行尾强调符（整条指令被包裹时）：工具调用:x|y**  ->  工具调用:x|y
+_TRAIL_EMPH_RE = re.compile(rf"\s*{_EMPH}\s*$")
+_COMMAND_TAIL_RE = re.compile(rf"^(?:{_PROTO_WORDS})\s*[:：]")
+# 参数值的终止符：inline 匹配可能把 `** 后面的正文` 一起吃进来
+_VALUE_STOP = ("**", "__")
+
+
+def _cut_at_emphasis(value: str) -> str:
+    """参数值里出现**不配对**的强调符就截断（那是包裹指令的残骸，后面属于正文）。
+
+    配对出现（如 `对话:t|**重要**内容`）视为正文里的粗体，原样保留。
+    """
+    for mark in _VALUE_STOP:
+        if value.count(mark) % 2 == 1:
+            idx = value.find(mark)
+            if idx > 0:
+                return value[:idx].rstrip()
+    return value.rstrip()
+
+
+def strip_emphasis_wrapping(text: str) -> str:
+    """去掉包在协议指令外面的 markdown 强调符，正文其它内容不动。"""
+    raw = str(text or "")
+    if not raw:
+        return raw
+    raw = _EMPH_BEFORE_PROTO_RE.sub("", raw)
+    raw = _EMPH_AFTER_PROTO_RE.sub(r"\1", raw)
+    out = []
+    for line in raw.splitlines():
+        stripped = line.strip()
+        if _COMMAND_TAIL_RE.match(stripped.lstrip("*-•` ")):
+            line = _TRAIL_EMPH_RE.sub("", line)
+        out.append(line)
+    return "\n".join(out)
+
+
+def strip_stray_emphasis(text: str) -> str:
+    """去掉正文里残留的 ** / __（markdown 不会渲染，念出来就是一堆星号）。"""
+    return re.sub(r"\*\*|__", "", str(text or ""))
+
+
 def _normalize_text(text: str) -> str:
+    # **工具调用:…** / **对话**:… 这类 markdown 包裹先剥掉，否则行首解析失配
+    text = strip_emphasis_wrapping(text)
     text = (text or "").replace("：", ":").strip()
     # 兼容模型把协议关键字顺序写反：调用工具:xxx → 工具调用:xxx
     # （否则 _find_command_block 匹配不到，工具调用会被当成普通回复直接返回）
@@ -216,6 +269,7 @@ def _find_command_inline(full_text: str, command_name: str) -> str | None:
         value = remaining[:next_match.start()].strip()
     else:
         value = remaining.strip()
+    value = _cut_at_emphasis(value)
 
     return value or None
 
@@ -235,7 +289,7 @@ def _find_command_block(full_text: str, command_name: str, allow_multiline: bool
         if not match:
             continue
 
-        value_lines = [match.group(1).strip()]
+        value_lines = [_cut_at_emphasis(match.group(1).strip())]
         if allow_multiline:
             for extra_line in lines[index + 1:]:
                 if _is_command_line(extra_line):
@@ -725,6 +779,11 @@ def parse_syntax(agent, task):
     if question_tail is not None and not tool_call and not agent_call and not timer_task and not world_info_task:
         question = question_tail
         reply = question
+
+    reply = strip_stray_emphasis(reply)
+    prefix = strip_stray_emphasis(prefix)
+    if question:
+        question = strip_stray_emphasis(question)
 
     task.set_temp_dialog_output({
         "final_reply": reply,
