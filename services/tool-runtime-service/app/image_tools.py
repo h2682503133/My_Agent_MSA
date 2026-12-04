@@ -307,14 +307,48 @@ def load_image(target: str, root: Path, max_bytes: int | None = None) -> ImagePa
     )
 
 
+def _store_image_bytes(root: Path, data: bytes, ext: str) -> tuple[str, str, str]:
+    """把图片字节写进工作区 outputs/images/<日期>/，返回 (相对路径, data_url, 错误)。"""
+    import base64
+    import datetime
+    import hashlib
+
+    digest = hashlib.sha256(data).hexdigest()[:16]
+    stamp = datetime.date.today().strftime("%Y%m%d")
+    target_dir = Path(root) / "outputs" / "images" / stamp
+    target_dir.mkdir(parents=True, exist_ok=True)
+    ext = ext or "png"
+    target = target_dir / f"gen-{digest}.{ext}"
+    target.write_bytes(data)
+    try:
+        rel = str(target.relative_to(Path(root))).replace("\\", "/")
+    except ValueError:
+        rel = str(target)
+    mime = "jpeg" if ext == "jpg" else ext
+    return rel, f"data:image/{mime};base64,{base64.b64encode(data).decode('ascii')}", ""
+
+
 def save_generated_image(root: Path, value: str, index: int = 0) -> tuple[str, str, str]:
     """把生成的图片（远程 URL 或 data URL）存进工作区 outputs/images/<日期>/。
 
     返回 (相对路径, data_url, 错误)。成功时错误为空串。
-    与 image-view 的 load_image 复用同一套下载/解码/嗅探逻辑，避免两套实现漂移。
+    远程 URL 走 load_image 下载；data: URL 直接 base64 解码
+    （load_image 会把它当路径，导致落盘失败并让调用方回退成几 MB 的内联数据）。
     """
-    import datetime
-    import hashlib
+    import base64
+
+    text = str(value or "").strip()
+    if text.startswith("data:"):
+        header, _, b64_payload = text.partition(",")
+        mime = "image/png"
+        if ";" in header:
+            mime = header[5:].split(";", 1)[0] or mime
+        ext = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}.get(mime, "png")
+        try:
+            data = base64.b64decode(b64_payload)
+        except Exception as exc:  # noqa: BLE001
+            return "", "", f"解码失败: {exc}"
+        return _store_image_bytes(root, data, ext)
 
     try:
         payload = load_image(value, root, None)
@@ -322,25 +356,14 @@ def save_generated_image(root: Path, value: str, index: int = 0) -> tuple[str, s
         return "", "", str(exc)
 
     raw = payload.data_url.split(",", 1)[-1]
-    import base64
 
     try:
         data = base64.b64decode(raw)
     except Exception as exc:  # noqa: BLE001
         return "", "", f"解码失败: {exc}"
 
-    digest = hashlib.sha256(data).hexdigest()[:16]
-    stamp = datetime.date.today().strftime("%Y%m%d")
-    target_dir = Path(root) / "outputs" / "images" / stamp
-    target_dir.mkdir(parents=True, exist_ok=True)
     ext = payload.ext if getattr(payload, "ext", "") else "png"
-    target = target_dir / f"gen-{digest}.{ext}"
-    target.write_bytes(data)
-    try:
-        rel = str(target.relative_to(Path(root))).replace("\\", "/")
-    except ValueError:
-        rel = str(target)
-    return rel, f"data:image/{'jpeg' if ext == 'jpg' else ext};base64,{base64.b64encode(data).decode('ascii')}", ""
+    return _store_image_bytes(root, data, ext)
 
 
 def _b64(data: bytes) -> str:
