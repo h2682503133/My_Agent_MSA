@@ -6,7 +6,7 @@
     "embedding-service": "v1.1",
     "frontend-service": "v1.1",
     "gateway-backend-service": "v1.1",
-    "model-proxy-service": "v1.4",
+    "model-proxy-service": "v1.5",
     "openviking-context-service": "v1.7",
     "qq-llbot-service": "v1.2",
     "qq-official-service": "v1.1",

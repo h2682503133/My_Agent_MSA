@@ -802,12 +802,20 @@ class ProviderClient:
         return out
 
     def _request(self, method: str, url: str, headers: dict[str, str], body: dict[str, Any]) -> requests.Response:
-        last_exc = None
+        """发请求，带分级重试。
 
-        # 失败后重试 2 次（共 3 次尝试），间隔 3 秒
-        max_attempts = 3
-        retry_delay = 3
+        - 4xx：不重试（参数/权限问题，重试无意义），抛 ProviderHTTPError 并带响应体
+        - 5xx：重试 3 次，固定 3 秒间隔
+        - 连接/DNS/超时：重试 4 次，指数退避 1→3→9 秒（DNS 抖动通常持续几秒，
+          固定 3 秒三次只有 6 秒窗口，容易整段落在故障里）
+        """
+        last_exc: Exception | None = None
+        max_attempts = 4
+        http_delays = [3, 3, 3]        # 5xx
+        net_delays = [1, 3, 9]         # 连接 / DNS / 超时
+
         for attempt in range(max_attempts):
+            net_error = False
             try:
                 if method == "GET":
                     response = requests.get(
@@ -833,17 +841,32 @@ class ProviderClient:
                         )
                     return response
 
-                debug_log(f"model provider returned {response.status_code}, attempt {attempt + 1}/{max_attempts}")
-                last_exc = RuntimeError(f"{response.status_code} {response.text[:1000]}")
+                debug_log(
+                    f"model provider returned {response.status_code}, "
+                    f"attempt {attempt + 1}/{max_attempts}"
+                )
+                last_exc = RuntimeError(
+                    f"{response.status_code} {response.text[:1000]}"
+                )
 
             except ProviderHTTPError:
                 raise
-            except Exception as exc:
+            except requests.exceptions.RequestException as exc:
+                # 连接失败 / DNS 解析失败 / 超时：退避拉长
+                net_error = True
                 last_exc = exc
-                debug_log(f"model request exception, attempt {attempt + 1}/{max_attempts}: {exc}")
+                debug_log(
+                    f"model request network error, attempt {attempt + 1}/{max_attempts}: {exc}"
+                )
+            except Exception as exc:  # noqa: BLE001
+                last_exc = exc
+                debug_log(
+                    f"model request exception, attempt {attempt + 1}/{max_attempts}: {exc}"
+                )
 
             if attempt < max_attempts - 1:
-                time.sleep(retry_delay)
+                delays = net_delays if net_error else http_delays
+                time.sleep(delays[min(attempt, len(delays) - 1)])
 
         raise RuntimeError(str(last_exc) if last_exc else "model request failed")
 
