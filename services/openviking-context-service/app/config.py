@@ -95,6 +95,13 @@ OPENVIKING_MEMORY_POLICY = os.getenv("OPENVIKING_MEMORY_POLICY", "").strip()
 
 # 常驻记忆：每轮**直接按 URI 读**，不参与向量检索（见 viking_store._fetch_resident_memories）。
 # 只放"设定级"内容；profile 是用户画像，identity/soul 默认不注入（多角色会串台，见 docs/长期计划.md 6.5）
+# 常驻画像只注入给这些 agent（逗号分隔；空串=所有 agent 都注入）
+RESIDENT_PROFILE_AGENTS = {
+    item.strip()
+    for item in os.getenv("OPENVIKING_RESIDENT_PROFILE_AGENTS", "main").split(",")
+    if item.strip()
+}
+
 RESIDENT_MEMORY_FILES = tuple(
     (name.strip(), name.strip().split(".")[0])
     for name in os.getenv("OPENVIKING_RESIDENT_FILES", "profile.md").split(",")

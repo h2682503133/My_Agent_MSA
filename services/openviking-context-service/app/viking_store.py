@@ -579,13 +579,31 @@ class OpenVikingServerBackend:
         )
         return created if isinstance(created, dict) else {}
 
-    async def _fetch_resident_memories(self, client, user_id: str) -> list:
-        """按 URI 直接读常驻记忆（profile / identity / soul）。
+    async def _try_read_resident(self, read, uri: str) -> str:
+        """读一个常驻文件；不存在/异常返回空串。"""
+        try:
+            content = await self._maybe_await(read(uri))
+        except Exception as exc:  # noqa: BLE001
+            debug_log(f"[resident] 读 {uri} 失败: {exc}")
+            return ""
+        return str(content or "").strip()
 
-        为什么要绕开检索：`find` 限定在本会话目录，而 `memories/profile.md` 在 user 根目录 →
-        永远命中不到；全库 `search` 只在会话无命中时才跑，且排序由相似度决定，画像这种
-        "和本轮 query 不一定相似"的内容必然随机出现。所以常驻项直接读文件内容。
+    async def _fetch_resident_memories(self, client, user_id: str, peer: str = "") -> list:
+        """读常驻记忆（profile / identity / soul），带三级兼容查找。
+
+        OpenViking 0.5.x 把记忆写在 `peers/<agent>/memories/`，而老数据在
+        `user/<uid>/memories/`。这里**不改主路径**，只是读不到时逐级兜底：
+
+          1. viking://user/<uid>/memories/<name>            （旧布局，优先）
+          2. viking://user/<uid>/peers/<peer>/memories/<name>（当前 agent 自己的）
+          （只认当前 peer：profile.md 的语义跟着 peer 走 —— main 的是用户画像，
+            lilith 的是角色人设，跨 peer 兜底会把别的 agent 的人设当画像注入）
         """
+        allowed = getattr(config, "RESIDENT_PROFILE_AGENTS", None)
+        if allowed and peer and peer not in allowed:
+            debug_log(f"[resident] agent={peer} 不在画像注入名单 {sorted(allowed)}，跳过")
+            return []
+
         read = getattr(client, "read", None) or getattr(client, "read_raw", None)
         if read is None:
             debug_log("client 没有 read API，跳过常驻记忆")
@@ -593,24 +611,53 @@ class OpenVikingServerBackend:
 
         items: list = []
         for name, memory_type in config.RESIDENT_MEMORY_FILES:
+            text = ""
+            used = ""
+
+            # 1) 旧位置（用户根）
             uri = f"viking://user/{user_id}/memories/{name}"
-            try:
-                content = await self._maybe_await(read(uri))
-            except Exception as exc:  # noqa: BLE001
-                debug_log(f"[resident] 读 {name} 失败（可能还没生成）: {exc}")
-                continue
-            text = str(content or "").strip()
+            text = await self._try_read_resident(read, uri)
+            if text:
+                used = uri
+
+            # 2) 当前 peer
+            if not text and peer:
+                uri = f"viking://user/{user_id}/peers/{peer}/memories/{name}"
+                text = await self._try_read_resident(read, uri)
+                if text:
+                    used = uri
+
             if not text:
+                glob = getattr(client, "glob", None)
+                if glob is not None:
+                    try:
+                        result = await self._maybe_await(glob(
+                            pattern=f"**/memories/{name}",
+                            uri=f"viking://user/{user_id}/peers",
+                        ))
+                        matches = result.get("matches") if isinstance(result, dict) else result
+                        for match in list(matches or [])[:5]:
+                            candidate = match if isinstance(match, str) else str(match)
+                            text = await self._try_read_resident(read, candidate)
+                            if text:
+                                used = candidate
+                                break
+                    except Exception as exc:  # noqa: BLE001
+                        debug_log(f"[resident] glob 兜底失败: {exc}")
+
+            if not text:
+                debug_log(f"[resident] {name} 三级都没读到（user={user_id} peer={peer}）")
                 continue
+
             items.append(assembly.MemoryItem(
                 content=text,
                 score=0.0,
                 memory_type=memory_type,
                 source="resident",
-                uri=uri,
+                uri=used,
                 level="content",
             ))
-            debug_log(f"[resident] {name} 命中 {len(text)} 字")
+            debug_log(f"[resident] {name} 命中 {len(text)} 字 <- {used}")
         return items
 
     async def _call_find(self, find_method, *, query: str, target_uri: str, limit: int, threshold: float):
@@ -937,7 +984,7 @@ class OpenVikingServerBackend:
             # 常驻记忆（profile/identity/soul）**直接按 URI 读**：
             # 它们是"设定级"信息，不能靠向量排序碰运气——session 作用域的 find 根本扫不到
             # （profile.md 在 user 根目录），全库 search 又只在 session 无命中时才跑。
-            resident_items = await self._fetch_resident_memories(client, user_id)
+            resident_items = await self._fetch_resident_memories(client, user_id, agent_id)
             candidates = (
                 assembly.from_hits(archive_memories, source="archive")
                 + resident_items

@@ -7,11 +7,11 @@
     "frontend-service": "v1.1",
     "gateway-backend-service": "v1.1",
     "model-proxy-service": "v1.5",
-    "openviking-context-service": "v1.7",
+    "openviking-context-service": "v1.10",
     "qq-llbot-service": "v1.2",
     "qq-official-service": "v1.1",
     "qq-onebot-service": "v1.1",
-    "task-scheduler-service": "v1.3",
+    "task-scheduler-service": "v1.4",
     "timer-task-service": "v1.3",
     "tool-runtime-service": "v1.5-inline2",
     "user-service": "v1.1"

@@ -15,11 +15,13 @@ spec:
     spec:
       containers:
         - name: openviking-context-service
-          image: agent/openviking-context-service:v1.7
+          image: agent/openviking-context-service:v1.10
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 5301
           env:
+            - name: GRPC_DNS_RESOLVER
+              value: "native"
             - name: OPENVIKING_CONTEXT_GRPC_PORT
               value: "5301"
             - name: OPENVIKING_BACKEND
@@ -34,6 +36,12 @@ spec:
               value: "my-agent"
             - name: OPENVIKING_ACCOUNT_MODE
               value: "fixed"
+            - name: MAX_MEMORY_HITS
+              value: "6"
+            - name: MEMORY_ASSEMBLY_PER_TYPE
+              value: "preferences=2,entities=2,events=3"
+            - name: MEMORY_ASSEMBLY_MAX_CHARS
+              value: "2500"
             - name: OPENVIKING_FILE_FALLBACK
               value: "false"
             - name: EMBEDDING_SERVICE_TARGET
