@@ -1,4 +1,5 @@
 import sys
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterator
@@ -19,6 +20,33 @@ try:
 except ImportError:  # pragma: no cover - only happens before running scripts/gen_proto.sh
     agent_orchestrator_pb2 = None
     agent_orchestrator_pb2_grpc = None
+
+
+_CHANNEL_LOCK = threading.Lock()
+_CHANNELS: dict[str, tuple] = {}
+_MAX_MSG_BYTES = 128 * 1024 * 1024
+
+
+def _cached_stub(target: str):
+    """复用 gRPC channel / stub。
+
+    每次调用都 `grpc.insecure_channel(...)` 会在首包上付一次连接代价（实测
+    本集群里冷连接要 8 秒，热连接 0.00s），斜杠命令因此要等 8 秒才回执。
+    这里按 target 缓存，进程内只付一次。
+    """
+    with _CHANNEL_LOCK:
+        item = _CHANNELS.get(target)
+        if item is None:
+            channel = grpc.insecure_channel(
+                target,
+                options=[
+                    ("grpc.max_send_message_length", _MAX_MSG_BYTES),
+                    ("grpc.max_receive_message_length", _MAX_MSG_BYTES),
+                ],
+            )
+            item = (channel, agent_orchestrator_pb2_grpc.AgentOrchestratorStub(channel))
+            _CHANNELS[target] = item
+        return item[1]
 
 
 @dataclass
@@ -80,23 +108,15 @@ class OrchestratorClient:
 
         try:
             # 图片以 base64 data URL 传输，放宽 gRPC 单条消息大小上限（128 MiB）
-            max_msg_bytes = 128 * 1024 * 1024
-            with grpc.insecure_channel(
-                self.target,
-                options=[
-                    ("grpc.max_send_message_length", max_msg_bytes),
-                    ("grpc.max_receive_message_length", max_msg_bytes),
-                ],
-            ) as channel:
-                stub = agent_orchestrator_pb2_grpc.AgentOrchestratorStub(channel)
-                stream = stub.ExecuteTask(
-                    request,
-                    timeout=None,  # 不再设总超时，由 MAX_AGENT_STEPS + 每轮 MODEL_TIMEOUT_SECONDS 自然限长
-                    metadata=metadata,
-                    wait_for_ready=True,
-                )
-                for event in stream:
-                    yield self._event_to_dict(task, event)
+            stub = _cached_stub(self.target)
+            stream = stub.ExecuteTask(
+                request,
+                timeout=None,  # 不再设总超时，由 MAX_AGENT_STEPS + 每轮 MODEL_TIMEOUT_SECONDS 自然限长
+                metadata=metadata,
+                wait_for_ready=True,
+            )
+            for event in stream:
+                yield self._event_to_dict(task, event)
         except Exception as e:
             yield self._error_event(task, f"agent-orchestrator-service 调用失败: {e}")
 
@@ -131,23 +151,15 @@ class OrchestratorClient:
 
         try:
             # 图片以 base64 data URL 传输，放宽 gRPC 单条消息大小上限（128 MiB）
-            max_msg_bytes = 128 * 1024 * 1024
-            with grpc.insecure_channel(
-                self.target,
-                options=[
-                    ("grpc.max_send_message_length", max_msg_bytes),
-                    ("grpc.max_receive_message_length", max_msg_bytes),
-                ],
-            ) as channel:
-                stub = agent_orchestrator_pb2_grpc.AgentOrchestratorStub(channel)
-                stream = stub.ResumeTask(
-                    request,
-                    timeout=None,
-                    metadata=metadata,
-                    wait_for_ready=True,
-                )
-                for event in stream:
-                    yield self._event_to_dict(task, event)
+            stub = _cached_stub(self.target)
+            stream = stub.ResumeTask(
+                request,
+                timeout=None,
+                metadata=metadata,
+                wait_for_ready=True,
+            )
+            for event in stream:
+                yield self._event_to_dict(task, event)
         except Exception as e:
             yield self._error_event(task, f"agent-orchestrator-service 调用失败: {e}")
 
@@ -160,25 +172,16 @@ class OrchestratorClient:
         if agent_orchestrator_pb2 is None or agent_orchestrator_pb2_grpc is None:
             return StopResult(ok=False, message="gRPC generated files not found")
 
-        # 图片以 base64 data URL 传输，放宽 gRPC 单条消息大小上限（128 MiB）
-        max_msg_bytes = 128 * 1024 * 1024
         try:
-            with grpc.insecure_channel(
-                self.target,
-                options=[
-                    ("grpc.max_send_message_length", max_msg_bytes),
-                    ("grpc.max_receive_message_length", max_msg_bytes),
-                ],
-            ) as channel:
-                stub = agent_orchestrator_pb2_grpc.AgentOrchestratorStub(channel)
-                resp = stub.StopTask(
-                    agent_orchestrator_pb2.StopTaskRequest(
-                        user_id=user_id,
-                        task_id=task_id,
-                        reason=reason,
-                    ),
-                    timeout=config.STOP_REQUEST_TIMEOUT_SECONDS,
-                )
+            stub = _cached_stub(self.target)
+            resp = stub.StopTask(
+                agent_orchestrator_pb2.StopTaskRequest(
+                    user_id=user_id,
+                    task_id=task_id,
+                    reason=reason,
+                ),
+                timeout=config.STOP_REQUEST_TIMEOUT_SECONDS,
+            )
         except Exception as e:
             return StopResult(ok=False, message=str(e))
 
@@ -199,17 +202,16 @@ class OrchestratorClient:
         if agent_orchestrator_pb2 is None or agent_orchestrator_pb2_grpc is None:
             return StateResult(ok=False, error="gRPC generated files not found")
         try:
-            with grpc.insecure_channel(self.target) as channel:
-                stub = agent_orchestrator_pb2_grpc.AgentOrchestratorStub(channel)
-                resp = stub.SetSessionState(
-                    agent_orchestrator_pb2.SetSessionStateRequest(
-                        user_id=user_id,
-                        session_id=session_id,
-                        agent_id=agent_id,
-                        mode=mode,
-                    ),
-                    timeout=config.STOP_REQUEST_TIMEOUT_SECONDS,
-                )
+            stub = _cached_stub(self.target)
+            resp = stub.SetSessionState(
+                agent_orchestrator_pb2.SetSessionStateRequest(
+                    user_id=user_id,
+                    session_id=session_id,
+                    agent_id=agent_id,
+                    mode=mode,
+                ),
+                timeout=config.STOP_REQUEST_TIMEOUT_SECONDS,
+            )
         except Exception as exc:
             return StateResult(ok=False, error=str(exc))
         return StateResult(ok=bool(resp.ok), message=resp.message or "", error=resp.error or "")

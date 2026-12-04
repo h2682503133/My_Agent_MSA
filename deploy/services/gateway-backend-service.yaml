@@ -30,6 +30,8 @@ spec:
             - name: dashboard-panel
               containerPort: 5700
           env:
+            - name: GRPC_DNS_RESOLVER
+              value: "native"
             - name: SCHEDULER_CLIENT_MODE
               value: "grpc"
             - name: SCHEDULER_GRPC_TARGET

@@ -37,6 +37,8 @@ spec:
           image: agent/qq-llbot-service:v1.2
           imagePullPolicy: Always
           env:
+            - name: GRPC_DNS_RESOLVER
+              value: "native"
             - name: QQ_LLBOT_CONFIG_PATH
               value: "/service/config/qq_llbot_config.json"
             - name: SCHEDULER_TARGET

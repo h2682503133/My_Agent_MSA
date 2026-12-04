@@ -20,6 +20,8 @@ spec:
         ports:
         - containerPort: 5103
         env:
+        - name: GRPC_DNS_RESOLVER
+          value: "native"
         - name: TIMER_GRPC_PORT
           value: "5103"
         - name: SCHEDULER_TARGET

@@ -37,6 +37,8 @@ spec:
           image: agent/qq-official-service:v1.1
           imagePullPolicy: IfNotPresent
           env:
+            - name: GRPC_DNS_RESOLVER
+              value: "native"
             - name: QQ_OFFICIAL_CONFIG_PATH
               value: "/service/config/qq_official_config.json"
             - name: SCHEDULER_TARGET

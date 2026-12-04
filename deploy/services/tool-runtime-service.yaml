@@ -33,6 +33,10 @@
           {
             "env": [
               {
+                "name": "GRPC_DNS_RESOLVER",
+                "value": "native"
+              },
+              {
                 "name": "NODE_IP",
                 "valueFrom": {
                   "fieldRef": {
@@ -187,7 +191,7 @@
                 "value": "file-copy=host-ssh,file-move=host-ssh,clawhub=external-vm"
               }
             ],
-            "image": "agent/tool-runtime-service:v1.5-inline",
+            "image": "agent/tool-runtime-service:v1.5-inline2",
             "imagePullPolicy": "IfNotPresent",
             "name": "tool-runtime-service",
             "ports": [

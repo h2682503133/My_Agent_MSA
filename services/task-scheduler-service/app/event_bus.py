@@ -73,6 +73,10 @@ MAX_FALLBACK_HOPS = int(os.getenv("MAX_FALLBACK_HOPS", "3"))
 # 同一条消息最多被缓冲几次；超出即丢弃。
 # 没有这个上限的话，"回放 → 投递失败 → 回到缓冲"会变成死循环。
 MAX_BUFFER_ATTEMPTS = int(os.getenv("MAX_BUFFER_ATTEMPTS", "5"))
+# 缓冲事件存活时间：超过就该算过期（离线太久/用户已删），不能永远占内存
+BUFFER_TTL_SECONDS = int(os.getenv("BUFFER_TTL_SECONDS", "600"))
+# 订阅流最长存活：到点主动结束，让客户端重连，避免死连接长期占线程
+SUBSCRIBE_MAX_LIFETIME_SECONDS = int(os.getenv("SUBSCRIBE_MAX_LIFETIME_SECONDS", "300"))
 
 _META_ACK_REQUIRED = "_ack_required"
 _META_FALLBACK_FROM = "_fallback_from"
@@ -231,8 +235,15 @@ class EventBus:
             f"subscriber {subscriber_id} registered channels={sorted(channel_set)} "
             f"priority={int(priority or 0)}"
         )
+        started_at = time.time()
         try:
             while True:
+                if time.time() - started_at > SUBSCRIBE_MAX_LIFETIME_SECONDS:
+                    _log(
+                        f"subscriber {subscriber_id} 存活超过 "
+                        f"{SUBSCRIBE_MAX_LIFETIME_SECONDS}s，主动结束以释放线程"
+                    )
+                    break
                 try:
                     event = q.get(timeout=SUBSCRIBE_HEARTBEAT_SECONDS)
                 except queue.Empty:
@@ -463,8 +474,23 @@ class EventBus:
         return True
 
     def _requeue(self, user_id: str, event: dict) -> None:
+        now = time.time()
+        event.setdefault("_buffered_at", now)
         with self._lock:
             buf = self._buffer.setdefault(user_id, [])
+            # 过期丢弃：离线太久的事件补发也没意义，别无限占内存
+            if BUFFER_TTL_SECONDS > 0:
+                alive = [
+                    e for e in buf
+                    if now - float(e.get("_buffered_at") or now) <= BUFFER_TTL_SECONDS
+                ]
+                if len(alive) != len(buf):
+                    _log(
+                        f"buffer drop expired user={user_id} "
+                        f"dropped={len(buf) - len(alive)}"
+                    )
+                buf = alive
+                self._buffer[user_id] = buf
             if len(buf) >= MAX_BUFFER_PER_USER:
                 buf.pop(0)
             buf.append(event)
@@ -497,6 +523,18 @@ class EventBus:
             else:
                 uids = list(self._buffer.keys())
             taken = {uid: self._buffer.pop(uid, []) for uid in uids if uid}
+            if BUFFER_TTL_SECONDS > 0:
+                now_ts = time.time()
+                expired = 0
+                for uid, events in list(taken.items()):
+                    keep = [
+                        e for e in events
+                        if now_ts - float(e.get("_buffered_at") or now_ts) <= BUFFER_TTL_SECONDS
+                    ]
+                    expired += len(events) - len(keep)
+                    taken[uid] = keep
+                if expired:
+                    _log(f"flush drop expired events={expired}")
         _log(
             f"flush request user={user_id!r} channel={channel!r} "
             f"wanted={sorted(wanted)} keys={sorted(taken)} "

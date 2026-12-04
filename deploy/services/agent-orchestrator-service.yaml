@@ -20,6 +20,8 @@ spec:
         ports:
         - containerPort: 5300
         env:
+        - name: GRPC_DNS_RESOLVER
+          value: "native"
         - name: ORCHESTRATOR_GRPC_PORT
           value: "5300"
         - name: OPENVIKING_CONTEXT_TARGET

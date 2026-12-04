@@ -15,11 +15,13 @@ spec:
     spec:
       containers:
       - name: task-scheduler-service
-        image: agent/task-scheduler-service:v1.3
+        image: agent/task-scheduler-service:v1.4
         imagePullPolicy: IfNotPresent
         ports:
         - containerPort: 5100
         env:
+        - name: GRPC_DNS_RESOLVER
+          value: "native"
         - name: SCHEDULER_PORT
           value: "5100"
         - name: ORCHESTRATOR_TARGET
