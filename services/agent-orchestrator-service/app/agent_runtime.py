@@ -30,6 +30,7 @@ from app.response_parser import parse_model_response
 from app.syntax_parser import (
     has_misformatted_directive,
     parse_syntax,
+    strip_silent_blocks,
     strip_self_prefix,
     render_dispatch_memory,
     render_return_memory,
@@ -372,24 +373,26 @@ class AgentRuntime:
         agent_id: str = "",
     ) -> str:
         final_reply = "" if text is None else str(text)
+        # 发送视图：剥掉 <silent>…</silent> 私密块；历史与模型上下文仍用原文
+        visible_reply = strip_silent_blocks(final_reply)
 
         # 回复关键词 → 自动配图：只对**最终回复**生效（中间的"正在执行工具"不配图）。
         # 规则由 reply-image 工具维护，匹配最先出现的关键词，最多补一张图。
         if final:
             try:
                 reply_images.attach_images(
-                    task, final_reply, agent_id=agent_id or getattr(task, "agent_id", "")
+                    task, visible_reply, agent_id=agent_id or getattr(task, "agent_id", "")
                 )
             except Exception as exc:  # noqa: BLE001 - 配图失败不能影响回复
                 debug_log(f"[{getattr(getattr(task, 'user', None), 'id', '')}] reply-image 匹配失败: {exc}")
 
-        task.send_text = final_reply
+        task.send_text = visible_reply
         task.set_temp_dialog_output(final_reply)
 
         emit(cls.build_event(
             task,
             "assistant_message",
-            text=final_reply,
+            text=visible_reply,
             images=list(task.send_images),
             metadata={
                 "visible_to_user": "true",
@@ -1444,7 +1447,7 @@ class AgentRuntime:
                 emit(self.build_event(
                     task,
                     "assistant_intermediate",
-                    text=prefix,
+                    text=strip_silent_blocks(prefix),
                     metadata={"visible_to_user": "true", "final": "false", "agent_id": push_agent_id},
                 ))
 

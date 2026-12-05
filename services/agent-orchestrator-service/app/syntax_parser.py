@@ -584,6 +584,33 @@ _ATTR_NAME_RE = re.compile(r"""name\s*=\s*["']([^"']+)["']""", re.IGNORECASE)
 _ANY_CMD_PREFIX_RE = re.compile(r"^\s*(工具调用|对话|询问|切换|模式|定时任务)\s*[:：]\s*")
 
 
+
+# 私密块：内容不发给用户，但要留在会话历史里（带标签），并且参与记忆提取。
+# 未闭合 → 不剥（当正文发出去，宁可多说也不静默丢内容）。
+_SILENT_TAGS = ("silent", "aside", "not-send", "not_send", "无声", "内心")
+_SILENT_ALT = "|".join(sorted((re.escape(t) for t in _SILENT_TAGS), key=len, reverse=True))
+_SILENT_BLOCK_RE = re.compile(
+    r"<\s*(?:" + _SILENT_ALT + r")\s*>.*?<\s*/\s*(?:" + _SILENT_ALT + r")\s*>",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def strip_silent_blocks(text: str) -> str:
+    """剥掉 <silent>…</silent> 这类私密块（发送给用户的视图用）。
+
+    - 只处理**闭合**块；未闭合原样保留（当正文）
+    - 多个块、跨行都支持
+    - 历史/记忆写入用的是原文，不经过这里
+    """
+    raw = str(text or "")
+    if not raw or "<" not in raw:
+        return raw
+    cleaned = _SILENT_BLOCK_RE.sub("", raw)
+    # 剥掉块后可能留下多余空行，压一下但不破坏正常段落
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
+    return cleaned.strip()
+
+
 def promote_tagged_commands(text: str) -> str:
     """把 <tool>/<dialog>/<ask>/<switch>/<mode>/<timer> 块提升成行首协议。
 

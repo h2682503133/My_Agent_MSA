@@ -54,6 +54,14 @@ def main() -> int:
         f("<dialog>a|1</dialog><tool>t|x</tool>").strip() == "对话:a|1\n工具调用:t|x",
     )
 
+    # ── 私密块 <silent>：发送视图剥离，未闭合当正文 ──
+    v = sp.strip_silent_blocks
+    check("silent 块被剥离", v("好呀~<silent>其实不想去</silent>明天见") == "好呀~明天见")
+    check("silent 独占时为空", v("<silent>内心</silent>") == "")
+    check("未闭合 silent 当正文", v("未闭合<silent>内容") == "未闭合<silent>内容")
+    check("aside 别名", v("<aside>注</aside>正文") == "正文")
+    check("多块都剥", v("多块<silent>a</silent>中间<silent>b</silent>尾") == "多块中间尾")
+
     if FAILED:
         print(f"\n{FAILED}/{CHECKS} FAILED")
         return 1
