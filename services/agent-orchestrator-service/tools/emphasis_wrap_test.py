@@ -73,6 +73,19 @@ def main() -> int:
     if FAILS:
         print(f"FAILED {len(FAILS)}/{CHECKS}: {FAILS}")
         return 1
+    # 文本化工具调用包裹：<toolcall> / <tool> / <function_call> 等变体
+    check(
+        "<toolcall> 包裹能提升成协议行",
+        "工具调用:web-search|天气" in sp.promote_tool_call_blocks("<toolcall>web-search|天气</toolcall>"),
+    )
+    check(
+        "<tool> 包裹能提升成协议行",
+        "工具调用:web-search|天气" in sp.promote_tool_call_blocks("<tool>web-search|天气</tool>"),
+    )
+    check(
+        "块内已带协议名不重复拼接",
+        "工具调用:image-gen|猫" in sp.promote_tool_call_blocks("<toolcall>工具调用:image-gen|猫</toolcall>"),
+    )
     print(f"ALL PASS ({CHECKS} checks)")
     return 0
 

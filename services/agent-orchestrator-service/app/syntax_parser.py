@@ -468,8 +468,11 @@ def _find_priority_shell_inline(full_text: str):
 # 原样留在正文里既不会执行，用户还会看到一坨标签。
 # 处理方式：把块内容提取出来，转换成 `工具调用:<内容>` 追加到正文末尾，
 # 让后面的解析逻辑照常吃；正文里不留标签。
+# 变体：<tool-call> / <tool_call> / <toolcall> / <tool> / <function_call> / <function>
+# （模型见过的框架格式各不相同，统一按"文本化工具调用"提升成协议行）
+_TOOL_TAG = r"(?:tool[-_\s]?call|function[-_\s]?call|tool|function)"
 _TOOL_CALL_BLOCK_RE = re.compile(
-    r"<\s*tool[-_]call\s*>(.*?)<\s*/\s*tool[-_]call\s*>",
+    r"<\s*" + _TOOL_TAG + r"\s*>(.*?)<\s*/\s*" + _TOOL_TAG + r"\s*>",
     re.IGNORECASE | re.DOTALL,
 )
 
@@ -494,6 +497,8 @@ def promote_tool_call_blocks(text: str) -> str:
         if not block:
             continue
         one_line = " ".join(part.strip() for part in block.splitlines() if part.strip())
+        # 块里已经写了协议名（常见：<toolcall>工具调用:x|y</toolcall>）就别再拼一层
+        one_line = re.sub(r"^(?:工具调用|调用工具)\s*[:：]\s*", "", one_line)
         if one_line:
             lines.append(f"工具调用:{one_line}")
     if not lines:
