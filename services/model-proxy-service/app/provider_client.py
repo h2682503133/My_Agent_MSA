@@ -151,6 +151,13 @@ class ProviderClient:
             merged.pop("prompt", None)
             merged.pop("size", None)
             merged.pop("n", None)
+            ref = str(merged.pop("image", "") or "").strip()
+            if ref:
+                parts = body.setdefault("contents", [{}])[0].setdefault("parts", [])
+                if ref.startswith("data:"):
+                    header, _, payload = ref.partition(",")
+                    mime = header[5:].split(";", 1)[0] or "image/png"
+                    parts.append({"inline_data": {"mime_type": mime, "data": payload}})
             for key, value in merged.items():
                 body.setdefault(key, value)
         else:

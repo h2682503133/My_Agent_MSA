@@ -331,10 +331,24 @@ def _image_view(ctx: ToolContext) -> str:
 
 
 def _image_gen(ctx: ToolContext) -> str:
+    """工具调用:image-gen|提示词|尺寸(可选)|参考图(可选)|模型档案(可选)
+
+    参数顺序按"最常用优先"：参考图紧跟尺寸，模型档案放最后（通常用默认）。
+    """
     prompt = ctx.first("prompt", "text", "提示词", index=0)
     size = str(ctx.kwargs.get("size") or ctx.positional(1)).strip()
-    profile = str(ctx.kwargs.get("model") or ctx.kwargs.get("profile") or ctx.positional(2)).strip() or "image-gen"
-    return ctx.service._image_gen(prompt=prompt, size=size, model_profile=profile, root=ctx.root)
+    image = str(
+        ctx.kwargs.get("image")
+        or ctx.kwargs.get("ref")
+        or ctx.kwargs.get("参考图")
+        or ctx.positional(2)
+    ).strip()
+    profile = str(
+        ctx.kwargs.get("model") or ctx.kwargs.get("profile") or ctx.positional(3)
+    ).strip() or "image-gen"
+    return ctx.service._image_gen(
+        prompt=prompt, size=size, model_profile=profile, image=image, root=ctx.root
+    )
 
 
 register("get-image-url-from-local", _get_image_url_from_local)

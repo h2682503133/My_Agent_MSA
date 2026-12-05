@@ -400,17 +400,38 @@ class ToolRuntimeService(tool_runtime_pb2_grpc.ToolRuntimeServicer):
 
         return f"此图片URL为：{url}"
 
-    def _image_gen(self, prompt: str, size: str, model_profile: str, root: Path) -> ToolResult:
-        """生图：提示词 → model-proxy → 落盘到工作区 → 推图给用户。"""
+    def _image_gen(
+        self, prompt: str, size: str, model_profile: str, root: Path, image: str = ""
+    ) -> ToolResult:
+        """生图：提示词 → model-proxy → 落盘到工作区 → 推图给用户。
+
+        image 可选：参考图（本地工作区路径 / http(s) URL / data URL），
+        给了就是图生图（ark 的 image 字段）。
+        """
         prompt = (prompt or "").strip()
         if not prompt:
-            return "错误：image-gen 需要提示词，用法 工具调用:image-gen|提示词|尺寸(可选)"
-        from app.image_tools import promote_to_assets, save_generated_image
+            return "错误：image-gen 需要提示词，用法 工具调用:image-gen|提示词|尺寸(可选)|参考图(可选)"
+        from app.image_tools import load_image, promote_to_assets, save_generated_image
         from app.model_proxy_client import model_proxy_client
+
+        ref = ""
+        image = (image or "").strip()
+        if image:
+            try:
+                if image.lower().startswith(("http://", "https://", "data:")):
+                    ref = image            # URL / data URL 原样透传，省一次下载
+                else:
+                    payload = load_image(image, root, None)
+                    ref = payload.data_url  # 工作区相对路径 → data URL
+            except Exception as exc:  # noqa: BLE001
+                return f"错误：参考图读取失败（{exc}）"
 
         try:
             result = model_proxy_client.image_generation(
-                prompt=prompt, size=size, model_profile=model_profile
+                prompt=prompt,
+                size=size,
+                model_profile=model_profile,
+                params={"image": ref} if ref else None,
             )
         except Exception as exc:  # noqa: BLE001
             return f"生图失败：{exc}"
