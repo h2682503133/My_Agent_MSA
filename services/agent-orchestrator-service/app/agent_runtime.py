@@ -674,6 +674,7 @@ class AgentRuntime:
             task.content = f"{task.content}\n\n【用户插话】\n{reply}".strip()
             if images:
                 cls._store_incoming_images(task, images)
+                cls._remember_user_images(task, images)
                 task.set_temp_dialog_images(images)
             chat_log(f"[{task.user.id}] 收到插话，接着被打断的任务继续：{reply}")
             return cls._continue_task(task, emit)
@@ -688,6 +689,7 @@ class AgentRuntime:
         task.set_temp_dialog_input("\n\n".join(parts))
         if images:
             cls._store_incoming_images(task, images)
+            cls._remember_user_images(task, images)
             task.set_temp_dialog_images(images)
 
         asking_agent = task.target
@@ -695,6 +697,17 @@ class AgentRuntime:
             asking_agent.send(task, emit)
 
         return cls._continue_task(task, emit)
+
+    @classmethod
+    def _remember_user_images(cls, task, images) -> None:
+        """把用户发来的图记进 task.images（任务级、整个任务期间有效）。
+
+        只记用户发的，不记 image-view 回看的（那些是一次性的）；多张全部保留。
+        """
+        for value in images or []:
+            url = str(value or "").strip()
+            if url and url not in task.images:
+                task.images.append(url)
 
     @staticmethod
     def _is_windows_path(value) -> bool:
@@ -787,6 +800,9 @@ class AgentRuntime:
             # 与本轮 history 的引用都依赖 image_refs 已经就绪。
             if getattr(task, "images", None):
                 cls._store_incoming_images(task, task.images)
+                # 首轮把用户图放进"本轮图片"：视觉路由据此切视觉模型，
+                # 同时避免任务级图片与当前输入重复挂载。
+                task.set_temp_dialog_images(task.images)
 
             if len(task.agent_context) == 1:
                 try:
@@ -1249,29 +1265,15 @@ class AgentRuntime:
 
         # 上下文拼接（system prompt / 长上下文 / 任务记忆 / 用户输入 / vars / 本轮输入）
         # 统一交给 context_builder；这里只负责模型档案、采样参数与调用阶段的选择。
-        builder = ContextBuilder(self)
-        context = builder.build_send_context(
-            task,
-            content=content,
-            dialog_images=dialog_images,
-            image_enabled=image_receive_enabled(),
-        )
-        messages = context.messages
-        base_head = context.base_head
-        base_tail = context.base_tail
-
+        # 视觉路由先算：这一轮走不走视觉模型，决定"要不要把任务级图片挂到消息上"
+        # —— 挂给文本模型会被上游直接 400 invalid image。
         effective = self.effective_config()
         model_profile = effective.get("model_profile") or effective.get("model") or self.id
         base_model_profile = model_profile
-        # 多模态路由：**别一有图就切**。
-        #   explicit（默认）：只有本轮输入自带图片（用户刚发的图，"开头"这一轮），
-        #                    或本轮显式调用了 image-view（model_image 回填）才切视觉模型；
-        #                    历史里残留的图片不再让每一轮都走视觉模型。
-        #   auto：旧行为（上下文里只要 image_count > 0 就切）。
-        # 文本里出现图片链接不算视觉请求 —— 链接只是文字，除非模型主动调 image-view。
-        image_count = context.image_count
+        task_images = list(task.images or [])
         fresh_images = len(dialog_images)
         explicit_vision = str(task.metadata.pop("_vision_explicit", "0")) == "1"
+        image_count = len(dialog_images) + len(task_images)
         vision_reason = ""
         if fresh_images:
             vision_reason = f"本轮新增 {fresh_images} 张图"
@@ -1295,6 +1297,21 @@ class AgentRuntime:
                     f"[{self.user_id}] {self.id} 需要视觉模型（{vision_reason}），"
                     "但 agent_list 未配置 image_model_profile，沿用文本模型"
                 )
+
+        builder = ContextBuilder(self)
+        context = builder.build_send_context(
+            task,
+            content=content,
+            dialog_images=dialog_images,
+            image_enabled=image_receive_enabled(),
+            # 用户发的图是任务级的：每一轮都挂（deepseek 等多模态文本模型也能看图）。
+            # image-view 回看的图不进 task.images，走 temp 一次性。
+            attach_task_images=True,
+        )
+        messages = context.messages
+        base_head = context.base_head
+        base_tail = context.base_tail
+
         # 采样参数白名单：agent 配置里配了才透传（model_proxy 已支持透传；
         # 模型级默认放 model profile 的 model_params，agent 级此处覆盖）
         _SAMPLE_PARAM_KEYS = (
@@ -1817,8 +1834,12 @@ class AgentRuntime:
                 # 之后回到文本模型（见 send() 的视觉路由）。
                 artifact = event.get("artifact") or {}
                 viewed_url = artifact.get("asset_url", "")
-                if viewed_url and viewed_url not in task.images:
-                    task.images.append(viewed_url)
+                # 归属规则：用户发的图 → task.images（任务级，只有 main 挂）；
+                # image-view 回看的图 → 本轮一次性（temp），下一次调用带上后即清空。
+                if viewed_url:
+                    pending = [u for u in (task.temp_dialog_images or []) if u != viewed_url]
+                    pending.append(viewed_url)
+                    task.set_temp_dialog_images(pending)
                 if viewed_url:
                     task.metadata["_vision_explicit"] = "1"
                     debug_log(

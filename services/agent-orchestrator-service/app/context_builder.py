@@ -1467,6 +1467,7 @@ class ContextBuilder:
         content: str,
         dialog_images: list | None = None,
         image_enabled: bool = True,
+        attach_task_images: bool = True,
     ) -> ContextBundle:
         """组装一次 send() 要发给模型的全部片段。
 
@@ -1623,7 +1624,10 @@ class ContextBuilder:
 
         user_input_messages = []
         if agent.id == "main":
-            task_images = list(task.images or [])
+            task_images = list(task.images or []) if attach_task_images else []
+            if task_images and dialog_images:
+                # 首轮同一批图既在 dialog_images 又在 task.images，别挂两遍
+                task_images = [u for u in task_images if u not in dialog_images]
             # 图片引用（uploads/images/<日期>/<hash>.<ext>）：图片本身已挂成多模态
             # 输入，但模型还需要知道**它在工作区里的位置** —— 否则下一轮就只能
             # 凭记忆描述这张图，无法用 image-view 回看。

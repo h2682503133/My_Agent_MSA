@@ -28,6 +28,8 @@ class TaskRuntime:
     created_at: str = ""
     metadata: dict[str, str] = field(default_factory=dict)
     agent_id: str = ""
+    # 用户本次任务发来的图片（任务级）：整个任务期间都挂在 main 的原始请求上，
+    # 多张全部保留；image-view 回看的图**不进这里**（走 temp_dialog_images 一次性消费）。
     images: list[str] = field(default_factory=list)
     # 本轮带图消息的**工作区引用**（uploads/images/<日期>/<hash>.<ext>）：
     # 图片收到时由 AgentRuntime 自动落盘后填在这里（见 app/image_store.py），
