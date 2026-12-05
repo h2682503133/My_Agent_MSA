@@ -555,10 +555,83 @@ def unwrap_command_wrappers(text: str) -> str:
     return "\n".join(out)
 
 
+
+# ── 标签化指令（2026-12-05）──────────────────────────────────────────────
+# 模型喜欢用 <tool>…</tool> / <dialog>…</dialog> 这类"每种指令一个标签"的写法。
+# 这里把已知标签块提升成行首协议，块外内容原样保留（仍是正文）。
+# 不写标签、直接行首写协议的旧写法继续支持（兼容）。
+_TAG_COMMANDS = {
+    "tool": "工具调用", "工具调用": "工具调用",
+    "dialog": "对话", "对话": "对话",
+    "ask": "询问", "询问": "询问",
+    "switch": "切换", "切换": "切换",
+    "mode": "模式", "模式": "模式",
+    "timer": "定时任务", "定时任务": "定时任务",
+}
+_TEXT_WRAP_TAGS = ("text", "reply", "正文", "回复")
+
+_TAG_ALT = "|".join(sorted((re.escape(k) for k in _TAG_COMMANDS), key=len, reverse=True))
+_TAG_BLOCK_RE = re.compile(
+    r"<\s*(?P<tag>" + _TAG_ALT + r")(?P<attrs>[^>]*)>(?P<body>.*?)<\s*/\s*(?P=tag)\s*>",
+    re.IGNORECASE | re.DOTALL,
+)
+_TEXT_BLOCK_RE = re.compile(
+    r"<\s*(?:" + "|".join(_TEXT_WRAP_TAGS) + r")>(.*?)<\s*/\s*(?:"
+    + "|".join(_TEXT_WRAP_TAGS) + r")\s*>",
+    re.IGNORECASE | re.DOTALL,
+)
+_ATTR_NAME_RE = re.compile(r"""name\s*=\s*["']([^"']+)["']""", re.IGNORECASE)
+_ANY_CMD_PREFIX_RE = re.compile(r"^\s*(工具调用|对话|询问|切换|模式|定时任务)\s*[:：]\s*")
+
+
+def promote_tagged_commands(text: str) -> str:
+    """把 <tool>/<dialog>/<ask>/<switch>/<mode>/<timer> 块提升成行首协议。
+
+    - 块内已写协议前缀 → 原样保留（尊重模型显式写法）
+    - 块内没写前缀     → 用标签对应的指令名补上
+    - <tool name="xxx"> → 补成 工具调用:xxx|<参数>
+    - 未闭合 / 未知标签 → 不动（当正文）
+    - <text>/<reply>   → 只剥标签，内容仍算正文
+    """
+    raw = str(text or "")
+    if not raw:
+        return raw
+
+    commands: list[str] = []
+
+    def _stash(match: re.Match) -> str:
+        tag = match.group("tag").strip().lower()
+        attrs = match.group("attrs") or ""
+        body = " ".join(line.strip() for line in (match.group("body") or "").splitlines() if line.strip())
+        if not body:
+            return ""
+        command = _TAG_COMMANDS.get(tag, "")
+        if _ANY_CMD_PREFIX_RE.match(body):
+            commands.append(body)
+            return ""
+        attr_name = _ATTR_NAME_RE.search(attrs)
+        if attr_name and command == "工具调用":
+            commands.append(f"工具调用:{attr_name.group(1).strip()}|{body}")
+            return ""
+        commands.append(f"{command}:{body}" if command else body)
+        return ""
+
+    body_text = _TAG_BLOCK_RE.sub(_stash, raw)
+    if not commands:
+        # 没有已知指令块时，至少把 <text>/<reply> 这类包裹剥掉
+        return _TEXT_BLOCK_RE.sub(lambda m: m.group(1), body_text)
+
+    body_text = _TEXT_BLOCK_RE.sub(lambda m: m.group(1), body_text).strip()
+    joined = "\n".join(commands)
+    return (body_text + "\n\n" + joined) if body_text else joined
+
+
 def parse_syntax(agent, task):
     raw_text = task.consume_temp_dialog_output()
     raw_text = clean_ai_thinking(raw_text)
-    # `<tool-call>…</tool-call>` → 末尾 `工具调用:…`（见 promote_tool_call_blocks）
+    # 标签化指令：<tool>/<dialog>/<ask>/<switch>/<mode>/<timer> → 行首协议
+    raw_text = promote_tagged_commands(raw_text)
+    # 旧写法兜底：`<tool-call>…</tool-call>` → 末尾 `工具调用:…`
     raw_text = promote_tool_call_blocks(raw_text)
     # `<工具调用:…>` / `工具调用:…` / 代码块包裹 → 还原成裸协议行
     raw_text = unwrap_command_wrappers(raw_text)
