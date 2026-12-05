@@ -44,7 +44,7 @@ spec:
             - name: SCHEDULER_TARGET
               value: "task-scheduler-service.agent.svc.cluster.local:5100"
             - name: SATORI_HOST
-              value: "host.docker.internal"
+              value: "llbot.agent.svc.cluster.local"
             - name: SATORI_PORT
               value: "5600"
             - name: SATORI_TOKEN
