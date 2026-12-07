@@ -380,9 +380,11 @@ def _run_execution(task: ScheduledTask, stream_factory):
                 saw_terminal_event = True
             # 在发送给用户前添加智能体id前缀（不存储到viking）
             if event_type == "assistant_message" and event.get("metadata", {}).get("visible_to_user") == "true":
-                agent_id = task.agent_id or event.get("metadata", {}).get("agent_id", "")
-                if agent_id:
-                    event["text"] = agent_id + ":" + event.get("text", "")
+                # 跨用户直发（send-message|QQ号|文本）不加 agent 前缀
+                if event.get("metadata", {}).get("direct_send") != "true":
+                    agent_id = task.agent_id or event.get("metadata", {}).get("agent_id", "")
+                    if agent_id:
+                        event["text"] = agent_id + ":" + event.get("text", "")
             event_bus.publish(event)
 
     except Exception as e:

@@ -129,6 +129,7 @@ class ToolRuntimeService(tool_runtime_pb2_grpc.ToolRuntimeServicer):
                     yield tool_runtime_pb2.ExecuteToolEvent(
                         event_type="message",
                         text=str(event.get("text", "")),
+                        target=str(event.get("to", "")),
                     )
 
             yield tool_runtime_pb2.ExecuteToolEvent(
@@ -546,13 +547,16 @@ class ToolRuntimeService(tool_runtime_pb2_grpc.ToolRuntimeServicer):
         )
 
     @staticmethod
-    def _send_message(text: str):
+    def _send_message(text: str, to: str = ""):
         if not text:
             return "❌ 消息内容不能为空"
 
+        event = {"type": "message", "text": text}
+        if to:
+            event["to"] = to
         return ToolResult(
-            output=f"已向用户发送消息：{text}",
-            events=[{"type": "message", "text": text}],
+            output=f"已向用户发送消息：{text}" if not to else f"已向 QQ {to} 发送消息：{text}",
+            events=[event],
         )
 
     def _help(self) -> str:
@@ -580,7 +584,7 @@ class ToolRuntimeService(tool_runtime_pb2_grpc.ToolRuntimeServicer):
 - send-image-by-url: image url (执行时立即将图片推送给用户)
 - image-view: 图片路径或 http(s) URL（把图片读取给模型看，用于回看历史消息里的图片；
   用户发送的图片会自动保存到 uploads/images/<日期>/，历史与提示词里带路径）
-- send-message: text (执行过程中立即向用户推送文本消息)
+  - send-message: text（发给当前用户）或 text|QQ号（跨用户，L1 每 10 分钟一条）
 - process-write: index|title|content (index=-1 追加到末尾，1..N 覆写对应条目)
 - process-remove: index (按 1 起始删除对应条目)
 - process-init: 重置 PROCESS（有模板 process_templates#/<agent>.json 则载入模板，无则清空条目/轮次归零）

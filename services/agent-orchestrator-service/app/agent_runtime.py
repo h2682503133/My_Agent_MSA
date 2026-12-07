@@ -88,6 +88,46 @@ _MODEL_FAIL_HINT = (
 )
 
 
+
+def _cross_send_target(tool_name: str, args: list, kwargs: dict) -> str:
+    """从 send-message 调用里取目标 QQ 号；不是跨用户调用就返回空串。
+
+    约定：目标放在最后一段（send-message|文本|QQ号），最后一段是纯数字才算目标，
+    所以旧的「只发文本」写法不会误判成跨用户。
+    """
+    if tool_name not in ("send-message", "notify"):
+        return ""
+    to = str((kwargs or {}).get("to") or (kwargs or {}).get("uin") or "").strip()
+    if to:
+        return to
+    if len(args) >= 2:
+        last = str(args[-1]).strip()
+        if last.isdigit() and len(last) >= 5:
+            return last
+    return ""
+
+
+_CROSS_SEND_TS: dict[str, float] = {}
+_CROSS_SEND_WINDOW = 600.0
+
+
+def _check_cross_send(user_id: str, tool_name: str) -> str:
+    """L1 用户跨用户发消息：10 分钟一条；L2+ 不限。返回空串表示放行。"""
+    levels = []
+    try:
+        levels = tool_permissions.available_levels(user_id) or []
+    except Exception:  # noqa: BLE001
+        levels = []
+    if 2 in levels:
+        return ""
+    now = time.time()
+    last = _CROSS_SEND_TS.get(user_id, 0.0)
+    if last and now - last < _CROSS_SEND_WINDOW:
+        wait = int(_CROSS_SEND_WINDOW - (now - last))
+        return f"❌ 跨用户发消息被限流：L1 权限每 10 分钟只能发一条（还需等待 {wait} 秒）"
+    _CROSS_SEND_TS[user_id] = now
+    return ""
+
 class AgentRuntime:
     """
     原 core/Agent/Agent.py 的微服务化版本。
@@ -1196,20 +1236,24 @@ class AgentRuntime:
         return final_reply
 
     @classmethod
-    def build_event(cls, task, event_type: str, text: str = "", error: str = "", images=None, metadata=None) -> TaskEventDTO:
+    def build_event(cls, task, event_type: str, text: str = "", error: str = "", images=None, metadata=None,
+                    user_id: str = "", session_id: str = "", channel: str = "") -> TaskEventDTO:
         client_message_id = task.metadata.get("client_message_id", "")
+        target_user = user_id or task.user.id
+        target_session = session_id or task.user.session_id
+        target_channel = channel or task.channel
         delivery_target = DeliveryTarget(
-            channel=task.channel,
-            user_id=task.user.id,
-            conversation_id=task.user.session_id,
+            channel=target_channel,
+            user_id=target_user,
+            conversation_id=target_session,
             reply_to=client_message_id,
         )
         return TaskEventDTO(
             event_id=new_event_id(),
             task_id=task.task_id,
-            user_id=task.user.id,
-            session_id=task.user.session_id,
-            channel=task.channel,
+            user_id=target_user,
+            session_id=target_session,
+            channel=target_channel,
             type=event_type,
             text=text,
             images=images or [],
@@ -1759,6 +1803,16 @@ class AgentRuntime:
             task.set_temp_dialog_output(deny_reason)
             return
 
+
+        # 跨用户发消息限流：L1 每 10 分钟一条，L2 及以上不限
+        cross_to = _cross_send_target(tool_name, list(args), dict(tool_call.get("kwargs") or {}))
+        if cross_to:
+            limit_reason = _check_cross_send(task.user.id, tool_name)
+            if limit_reason:
+                debug_log(f"[{task.user.id}] [跨用户限流] -> {cross_to}: {limit_reason}")
+                task.tool_log.append("结果:" + limit_reason)
+                task.set_temp_dialog_output(limit_reason)
+                return
         emit(self.build_event(
             task,
             "assistant_intermediate",
@@ -1802,6 +1856,23 @@ class AgentRuntime:
 
             # 执行过程中的即时推送：立即转发给用户（不等待模型最终回复）。
             if event_type == "message":
+                target = str(event.get("to") or "").strip()
+                if target:
+                    # 跨用户发送：事件直接投递给目标 QQ，不经过目标用户会话/记忆
+                    emit(self.build_event(
+                        task,
+                        "assistant_message",
+                        text=event.get("text", ""),
+                        user_id=target,
+                        session_id=f"qq_{target}",
+                        channel="qq",
+                        metadata={
+                            "visible_to_user": "true",
+                            "final": "false",
+                            "direct_send": "true",
+                        },
+                    ))
+                    continue
                 emit(self.build_event(
                     task,
                     "assistant_message",

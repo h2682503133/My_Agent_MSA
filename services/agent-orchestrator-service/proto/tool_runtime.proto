@@ -30,6 +30,8 @@ message ExecuteToolEvent {
   repeated Artifact artifacts = 5;
   string logs = 6;
   string error = 7;
+  // 跨用户发送目标（QQ 号）；空 = 不跨用户
+  string target = 8;
 }
 
 service ToolRuntime {

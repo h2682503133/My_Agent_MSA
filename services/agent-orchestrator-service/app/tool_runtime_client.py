@@ -115,8 +115,10 @@ class ToolRuntimeClient:
                         "asset_url": event.artifact.asset_url,
                     }
                 yield {
+
                     "event_type": event.event_type or "done",
                     "text": event.text,
+                    "to": event.target,
                     "artifact": artifact,
                     "output": event.output,
                     "artifacts": [

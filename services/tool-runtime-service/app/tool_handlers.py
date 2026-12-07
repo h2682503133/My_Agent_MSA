@@ -360,7 +360,31 @@ register("image-gen", _image_gen, aliases=("text-to-image", "draw"))
 # ─── 消息 / 表情 ────────────────────────────────────────────────────────
 
 def _send_message(ctx: ToolContext) -> str:
-    text = ctx.first("text", "message", index=0)
+    """发消息。
+
+    兼容两种写法：
+      send-message|文本            → 发给当前对话的用户（旧行为）
+      send-message|文本|QQ号      → 跨用户：最后一段是纯数字 QQ 号时视为目标
+      send-message|to=QQ号|文本   → 同上（kwargs 写法，优先级最高）
+    """
+    to = str(ctx.kwargs.get("to") or ctx.kwargs.get("uin") or "").strip()
+    args = [str(a).strip() for a in ctx.args]
+
+    if not to and len(args) >= 2:
+        last = args[-1]
+        if last.isdigit() and len(last) >= 5:
+            to = last
+            args = args[:-1]
+
+    if to:
+        text = str(ctx.kwargs.get("text") or "").strip() or "|".join(args).strip()
+    else:
+        text = str(ctx.kwargs.get("text") or "").strip() or "|".join(args).strip()
+
+    if not text:
+        return "❌ 消息内容不能为空"
+    if to:
+        return ctx.service._send_message(text, to=to)
     return ctx.service._send_message(text)
 
 

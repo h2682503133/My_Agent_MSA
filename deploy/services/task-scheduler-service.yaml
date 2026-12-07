@@ -15,7 +15,7 @@ spec:
     spec:
       containers:
       - name: task-scheduler-service
-        image: agent/task-scheduler-service:v1.4
+        image: agent/task-scheduler-service:v1.5
         imagePullPolicy: IfNotPresent
         ports:
         - containerPort: 5100
