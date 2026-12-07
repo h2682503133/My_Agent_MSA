@@ -15,6 +15,7 @@ qq-llbot-service 入口。
 """
 import asyncio
 import re
+from pathlib import Path
 
 from app import config
 from app.qq_bridge import QQBridge
@@ -260,8 +261,102 @@ async def main():
                 continue
 
     # ── 并行启动 ──────────────────────────────────────────
+    async def _run_bridge_with_retry():
+        """启动期 / 运行期等不到 Satori 账号时，退出进程让 k8s 重启，最多 N 次。
+
+        背景：llbot 的 QQ 登录比渠道慢，渠道先连上 satori 时 identify 拿不到账号；
+        satori 客户端之后不会自己重新认证，只能整进程重启。
+        计数器写在 workspace（PVC）里，10 分钟内有效，避免无限重启刷屏。
+        """
+        import os
+        import time
+
+        counter = Path("/app/workspace/.qq-llbot-satori-retries")
+        wait = float(config.SATORI_RECONNECT_DELAY)
+        max_attempts = int(config.SATORI_RECONNECT_MAX)
+
+        def read_attempts() -> int:
+            try:
+                ts, n = counter.read_text(encoding="utf-8").split(",")
+                if time.time() - float(ts) > 600:
+                    return 0
+                return int(n)
+            except Exception:
+                return 0
+
+        def write_attempts(n: int) -> None:
+            try:
+                counter.parent.mkdir(parents=True, exist_ok=True)
+                counter.write_text(f"{time.time()},{n}", encoding="utf-8")
+            except Exception:
+                pass
+
+        run_task = asyncio.create_task(bridge.run())
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + wait
+        while loop.time() < deadline:
+            await asyncio.sleep(0.5)
+            if bridge.has_account():
+                break
+
+        if not bridge.has_account():
+            attempts = read_attempts() + 1
+            if attempts > max_attempts:
+                print(
+                    f"[qq-llbot] Satori 等不到账号，已连续重启 {max_attempts} 次，放弃重试"
+                    f"（账号恢复后重启进程即可）",
+                    flush=True,
+                )
+                # 注意：不能 return —— 主协程结束会让进程退出，k8s 又把容器拉起来，
+                # 等于绕过上限无限重启。这里挂着就行，等人工重启。
+                await asyncio.Event().wait()
+            write_attempts(attempts)
+            print(
+                f"[qq-llbot] Satori 等不到账号，重启进程重试（第 {attempts}/{max_attempts} 次）",
+                flush=True,
+            )
+            os._exit(1)
+
+        write_attempts(0)
+        print("[qq-llbot] Satori 账号已就绪", flush=True)
+
+        missing_since = None
+        while not run_task.done():
+            await asyncio.sleep(1)
+            if run_task.done():
+                break
+            if bridge.has_account():
+                if missing_since is not None:
+                    missing_since = None
+                    print("[qq-llbot] Satori 账号恢复", flush=True)
+                write_attempts(0)
+                continue
+            if missing_since is None:
+                missing_since = loop.time()
+                continue
+            if loop.time() - missing_since <= wait:
+                continue
+            attempts = read_attempts() + 1
+            if attempts > max_attempts:
+                print(
+                    f"[qq-llbot] Satori 账号持续缺失，已重启 {max_attempts} 次，放弃重试",
+                    flush=True,
+                )
+                await asyncio.Event().wait()
+            write_attempts(attempts)
+            print(
+                f"[qq-llbot] Satori 账号持续缺失，重启进程重试（第 {attempts}/{max_attempts} 次）",
+                flush=True,
+            )
+            os._exit(1)
+
+        try:
+            await run_task
+        except Exception as exc:
+            print(f"[qq-llbot] Satori 连接中断：{exc}", flush=True)
+
     await asyncio.gather(
-        bridge.run(),
+        _run_bridge_with_retry(),
         event_loop(),
     )
 

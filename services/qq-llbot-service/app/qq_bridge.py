@@ -219,12 +219,17 @@ def _at_me(account: Account, elements) -> bool:
 
 
 class QQBridge:
-    def __init__(self):
-        self._app = App(WebsocketsInfo(
+    @staticmethod
+    def _make_app() -> App:
+        """建一个 Satori App。重建连接时也走这里，参数只有一处。"""
+        return App(WebsocketsInfo(
             host=config.SATORI_HOST,
             port=config.SATORI_PORT,
             token=config.SATORI_TOKEN,
         ))
+
+    def __init__(self):
+        self._app = self._make_app()
         self._main_loop: asyncio.AbstractEventLoop | None = None
         self._sessions: dict[str, tuple[Account, MessageEvent]] = {}
         self._on_message: Callable[[str, str, str, list[str], list[tuple[str, bytes]]], Awaitable[None]] | None = None
@@ -457,6 +462,10 @@ class QQBridge:
             return False
         connected = getattr(account, "connected", None)
         return True if connected is None else connected.is_set()
+
+    def has_account(self) -> bool:
+        """启动早期是否已经从 Satori 拿到账号（拿不到就是 llbot 还没登录好）。"""
+        return bool(getattr(self._app, "accounts", {}))
 
     def setup_lifecycle(self, on_online, on_offline=None):
         """注册 Satori 登录状态回调。

@@ -34,7 +34,7 @@ spec:
             value: "3"
       containers:
         - name: qq-llbot-service
-          image: agent/qq-llbot-service:v1.3
+          image: agent/qq-llbot-service:v1.9
           imagePullPolicy: Always
           env:
             - name: GRPC_DNS_RESOLVER

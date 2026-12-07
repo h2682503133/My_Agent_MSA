@@ -46,6 +46,11 @@ SATORI_HOST = _env("SATORI_HOST", _satori.get("host", "qq-satori-adapter"))
 SATORI_PORT = int(_env("SATORI_PORT", str(_satori.get("port", 5600))))
 SATORI_TOKEN = _env("SATORI_TOKEN", _satori.get("token", ""))
 
+# Satori 起连时可能还拿不到账号（llbot 那边的 QQ 登录比渠道慢）。
+# 拿不到就重建一次连接重试；最多 SATORI_RECONNECT_MAX 次，超过上限放弃（避免无限重连刷屏）。
+SATORI_RECONNECT_MAX = int(_env("SATORI_RECONNECT_MAX", _cfg.get("satori_reconnect_max", 5)))
+SATORI_RECONNECT_DELAY = float(_env("SATORI_RECONNECT_DELAY", _cfg.get("satori_reconnect_delay", 8)))
+
 SUBSCRIBER_ID = _env("SUBSCRIBER_ID", _cfg.get("subscriber_id", "qq-llbot-1"))
 
 # 同渠道多订阅者时的优先级：llbot 优先（数值大者优先），官方渠道兜底
