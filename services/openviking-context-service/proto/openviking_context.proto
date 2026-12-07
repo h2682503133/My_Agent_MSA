@@ -18,6 +18,9 @@ message MemoryHit {
   string content = 2;
   double score = 3;
   int32 token_count = 4;
+  // 记忆类型：events / preferences / entities / experiences / profile ...
+  // 编排层据此把注入头写成【长期记忆-事件】这类具体类型（空=未知，退回【长期记忆】）。
+  string memory_type = 5;
 }
 
 message ChatMessage {

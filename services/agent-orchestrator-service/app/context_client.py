@@ -30,6 +30,29 @@ except ImportError:
     openviking_context_pb2_grpc = None
 
 
+# 记忆类型 → 注入头里的中文标签；空/未知 → 退回【长期记忆】。
+_MEMORY_TYPE_LABELS = {
+    "events": "事件",
+    "event": "事件",
+    "preferences": "偏好",
+    "preference": "偏好",
+    "entities": "实体",
+    "entity": "实体",
+    "experiences": "经验",
+    "experience": "经验",
+    "profile": "画像",
+    "identity": "身份",
+    "soul": "设定",
+}
+
+
+def memory_header(memory_type: str) -> str:
+    """【长期记忆-事件】这类注入头；类型未知时退回【长期记忆】。"""
+    label = _MEMORY_TYPE_LABELS.get(str(memory_type or "").strip().lower(), "")
+    return f"【长期记忆-{label}】" if label else "【长期记忆】"
+
+
+
 class ContextClient:
     def __init__(self):
         self._stub = None
@@ -100,7 +123,7 @@ class ContextClient:
                 else:
                     messages.append({
                         "role": "system",
-                        "content": f"【长期记忆】{content}",
+                        "content": f"{memory_header(getattr(memory, 'memory_type', ''))}{content}",
                     })
             for msg in response.recent_messages:
                 messages.append({

@@ -50,6 +50,7 @@ class OpenVikingContextService(openviking_context_pb2_grpc.OpenVikingContextServ
                     content=_mark_profile(item),
                     score=float(item.get("score", 0.0)),
                     token_count=int(item.get("token_count", 0)),
+                    memory_type=str(item.get("memory_type", "") or ""),
                 )
                 for item in result["memories"]
             ],
@@ -115,6 +116,7 @@ class OpenVikingContextService(openviking_context_pb2_grpc.OpenVikingContextServ
                 content=item.get("content", ""),
                 score=float(item.get("score", 0.0) or 0.0),
                 token_count=int(item.get("token_count", 0) or 0),
+                memory_type=str(item.get("memory_type", "") or ""),
             )
             for item in (result.get("hits") or [])
         ]
