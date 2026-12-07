@@ -46,7 +46,7 @@ python -m app.main
 
 ```bash
 cd qq-llbot-service
-docker build -t agent/qq-llbot-service:v1.2 .
+docker build -t agent/qq-llbot-service:v1.3 .
 ```
 
 ## 部署

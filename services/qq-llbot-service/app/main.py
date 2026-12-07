@@ -62,6 +62,48 @@ async def _save_files(user_id: str, files: list[tuple[str, bytes]]) -> list[str]
     return notes
 
 
+# 转发记录里的图片附件行，形如：
+#   [附件1] 类型:图片 文件名:xxx.jpg 尺寸:1280x5672 大小:429.9KB URL:https://multimedia.nt.qq.com.cn/download?...
+# 这些 URL 带 rkey/fileid，模型手抄极易掉字符（实测 400），所以收消息时就下载成图片、
+# 并把正文里的长 URL 抹掉，别留给模型复制。
+_ATTACH_IMG_RE = re.compile(
+    r"\[附件\d+\][^\n]*?类型\s*[:：]\s*图片[^\n]*?URL\s*[:：]\s*(\S+)"
+)
+_QQ_MEDIA_URL_RE = re.compile(r"https?://multimedia\.nt\.qq\.com\.cn/\S+")
+
+
+async def _pull_attachment_images(bridge, content: str) -> tuple[str, list[str]]:
+    """把正文里"附件N 类型:图片 ... URL:…"的图下载成 data URL，并抹掉长 URL。
+
+    返回 (新正文, 图片列表)。下载失败则原样保留（至少模型知道有图）。
+    """
+    urls = _ATTACH_IMG_RE.findall(content or "")
+    if not urls:
+        if _QQ_MEDIA_URL_RE.search(content or ""):
+            return _QQ_MEDIA_URL_RE.sub("[图片链接已移除]", content), []
+        return content, []
+
+    resolved = [u for u in await bridge.resolve_images(urls) if u]
+    if not resolved:
+        # 下载失败：把长链接换成占位符，别让模型去手抄（抄了必 400）
+        return _QQ_MEDIA_URL_RE.sub("[图片链接不可用]", content), []
+
+    counter = {"n": 0}
+
+    def _drop(match: re.Match) -> str:
+        if counter["n"] >= len(resolved):
+            return match.group(0)
+        counter["n"] += 1
+        text = match.group(0)
+        url = match.group(1)
+        return text.replace(url, "[已作为图片加载]")
+
+    new_content = _ATTACH_IMG_RE.sub(_drop, content)
+    new_content = _QQ_MEDIA_URL_RE.sub("[图片链接已移除]", new_content)
+    return new_content, resolved
+
+
+
 async def main():
     bridge = QQBridge()
     scheduler = SchedulerClient(config.SCHEDULER_TARGET)
@@ -82,6 +124,14 @@ async def main():
         file_notes = await _save_files(user_id, files)
         if file_notes:
             content = (content + "\n" if content else "") + "\n".join(file_notes)
+        # 转发记录里的图片附件：下载 + 抹掉长 URL（模型手抄必错）
+        content, attach_images = await _pull_attachment_images(bridge, content)
+        if attach_images:
+            images.extend(attach_images)
+            print(
+                f"[qq-llbot] 附件图片已加载 {len(attach_images)} 张（正文链接已移除）",
+                flush=True,
+            )
         if not content and not images:
             return
 
