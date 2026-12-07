@@ -388,6 +388,22 @@ def _send_message(ctx: ToolContext) -> str:
     return ctx.service._send_message(text)
 
 
+def _send_file(ctx: ToolContext) -> str:
+    """发文件。
+
+    send-file|工作区路径            → 发给当前对话用户
+    send-file|工作区路径|QQ号       → 跨用户
+    """
+    args = [str(a).strip() for a in ctx.args]
+    to = str(ctx.kwargs.get("to") or ctx.kwargs.get("uin") or "").strip()
+    if not to and len(args) >= 2 and args[-1].isdigit() and len(args[-1]) >= 5:
+        to = args[-1]
+        args = args[:-1]
+    rel_path = str(ctx.kwargs.get("path") or "").strip() or "|".join(args).strip()
+    return ctx.service._send_file(rel_path, to=to, root=ctx.root)
+
+
+register("send-file", _send_file, aliases=("send_file",))
 register("send-message", _send_message, aliases=("notify",))
 
 

@@ -1885,6 +1885,44 @@ class AgentRuntime:
                 ))
                 continue
 
+            if event_type == "file":
+                import json as _json
+
+                try:
+                    payload = _json.loads(str(event.get("text") or "") or "{}")
+                except Exception:  # noqa: BLE001
+                    payload = {}
+                path = str(payload.get("path") or event.get("path") or "").strip()
+                name = str(payload.get("name") or event.get("name") or "").strip()
+                target_user = str(payload.get("to") or event.get("to") or "").strip()
+                if path:
+                    meta = {
+                        "visible_to_user": "true",
+                        "final": "false",
+                        "file_abs": path,
+                        "file_name": name,
+                    }
+                    if target_user:
+                        meta["direct_send"] = "true"
+                        emit(self.build_event(
+                            task,
+                            "assistant_message",
+                            text="",
+                            user_id=target_user,
+                            session_id=f"qq_{target_user}",
+                            channel="qq",
+                            metadata=meta,
+                        ))
+                    else:
+                        meta["agent_id"] = push_agent_id
+                        emit(self.build_event(
+                            task,
+                            "assistant_message",
+                            text="",
+                            metadata=meta,
+                        ))
+                continue
+
             if event_type == "image":
                 artifact = event.get("artifact") or {}
                 asset_url = artifact.get("asset_url", "")

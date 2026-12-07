@@ -125,6 +125,17 @@ class ToolRuntimeService(tool_runtime_pb2_grpc.ToolRuntimeServicer):
                             asset_url=str(artifact.get("asset_url", "")),
                         ),
                     )
+                elif event_type == "file":
+                    import json as _json
+
+                    yield tool_runtime_pb2.ExecuteToolEvent(
+                        event_type="file",
+                        text=_json.dumps({
+                            "path": str(event.get("path", "")),
+                            "name": str(event.get("name", "")),
+                            "to": str(event.get("to", "")),
+                        }, ensure_ascii=False),
+                    )
                 else:
                     yield tool_runtime_pb2.ExecuteToolEvent(
                         event_type="message",
@@ -544,6 +555,35 @@ class ToolRuntimeService(tool_runtime_pb2_grpc.ToolRuntimeServicer):
                     "artifact": {"type": "image", "local_path": "", "asset_url": image_url},
                 }
             ],
+        )
+
+    @staticmethod
+    def _send_file(rel_path: str, to: str = "", root: Path | None = None) -> ToolResult:
+        """把工作区里的文件作为 Satori File 元素发给用户（可选跨用户）。"""
+        raw = str(rel_path or "").strip()
+        if not raw:
+            return ToolResult(output="❌ 请提供文件路径")
+        base = Path(root or config.WORKSPACE_DIR)
+        target = (base / raw).resolve() if not Path(raw).is_absolute() else Path(raw).resolve()
+        try:
+            target.relative_to(base.resolve())
+        except Exception:  # noqa: BLE001
+            return ToolResult(output=f"❌ 路径不在工作区内: {raw}")
+        if not target.is_file():
+            return ToolResult(output=f"❌ 找不到文件: {raw}")
+        size = target.stat().st_size
+        if size <= 0:
+            return ToolResult(output=f"❌ 空文件: {raw}")
+        if size > int(getattr(config, "MAX_FILE_BYTES", 50 * 1024 * 1024)):
+            return ToolResult(output=f"❌ 文件过大: {size} bytes")
+        return ToolResult(
+            output=f"已发送文件 {target.name}（{size} bytes）",
+            events=[{
+                "type": "file",
+                "path": str(target),
+                "name": target.name,
+                "to": str(to or "").strip(),
+            }],
         )
 
     @staticmethod

@@ -44,7 +44,7 @@ async def _save_files(user_id: str, files: list[tuple[str, bytes]]) -> list[str]
     if not files:
         return notes
     safe_user = _safe_workspace_segment(user_id)
-    user_dir = config.WORKSPACE_DIR / "users" / safe_user
+    user_dir = config.WORKSPACE_DIR / "users" / safe_user / "uploads" / "files"
     try:
         user_dir.mkdir(parents=True, exist_ok=True)
     except Exception as exc:
@@ -55,8 +55,10 @@ async def _save_files(user_id: str, files: list[tuple[str, bytes]]) -> list[str]
         try:
             dest = user_dir / name
             dest.write_bytes(data)
-            rel = f"/app/workspace/users/{safe_user}/{name}"
-            notes.append(f"[已收到文件] {name}（{len(data)} bytes）已保存至 {rel}，可用文件工具读取")
+            rel = f"uploads/files/{name}"
+            notes.append(
+                f"[已收到文件] {name}（{len(data)} bytes），工作区路径：{rel}（直接用 file-read 读）"
+            )
             print(f"[qq-llbot] 已保存文件 {dest} ({len(data)} bytes)", flush=True)
         except Exception as exc:
             print(f"[qq-llbot] 保存文件失败 {name}: {exc}", flush=True)
@@ -203,9 +205,43 @@ async def main():
                     # 消费端只回报结果，不重复实现一遍判定规则。
                     needs_ack = str(metadata.get("_ack_required") or "").strip() == "1"
 
+                    if str(event_type or "").startswith("assistant") or not str(text or "").strip():
+                        print(
+                            f"[qq-llbot] [event] type={event_type} user={event.get('user_id')} "
+                            f"session={session_id} text_len={len(str(text or ''))} "
+                            f"visible={metadata.get('visible_to_user')} keys={list(metadata.keys())}",
+                            flush=True,
+                        )
                     delivered = None  # None = 本条事件无需投递（过程类）
                     if event_type in {"assistant_message", "assistant_intermediate"} and metadata.get("visible_to_user") == "true":
-                        delivered = await bridge.send(session_id, text=text, images=images)
+                        # 插件（如 B 站预览）可能已经把内容直接发给用户了，又通过框架补一条空事件；
+                        # 空文本 + 无图 + 无文件 = 空标记，只 ack、不投递，避免集群多一条空气泡。
+                        empty_marker = (
+                            not str(text or "").strip()
+                            and not images
+                            and not str(metadata.get("file_abs") or "").strip()
+                        )
+                        if empty_marker:
+                            print("[qq-llbot] 跳过空 assistant_message（只 ack）", flush=True)
+                            delivered = True
+                        send_files: list[tuple[str, bytes]] = []
+                        send_paths: list[tuple[str, str]] = []
+                        file_abs = str(metadata.get("file_abs") or "").strip()
+                        if file_abs:
+                            from pathlib import Path as _Path
+
+                            fp = _Path(file_abs)
+                            if fp.is_file():
+                                send_paths.append(
+                                    (str(metadata.get("file_name") or fp.name), str(fp))
+                                )
+                            else:
+                                print(f"[qq-llbot] 待发文件不存在: {file_abs}", flush=True)
+                        if not empty_marker:
+                            delivered = await bridge.send(
+                                session_id, text=text, images=images,
+                                files=send_files, file_paths=send_paths,
+                            )
                     elif event_type == "task_waiting_user":
                         delivered = await bridge.send(
                             session_id, text=text or "出现某些问题，询问无法发送，请重新发送", images=[]
