@@ -137,12 +137,25 @@ class SchedulerClient:
 
             reader_thread = threading.Thread(target=reader, daemon=True, name="scheduler-stream")
             reader_thread.start()
+            deadline = time.time() + idle
             while True:
-                try:
-                    item = q.get(timeout=idle)
-                except queue.Empty:
-                    print(f"[vrchat] subscribe idle > {idle:.0f}s, reconnecting", flush=True)
+                # 服务端订阅有 SUBSCRIBE_MAX_LIFETIME_SECONDS(300s) 上限，到点会主动结束流；
+                # reader 线程结束后 stop 置位，这里最多 1 秒就能发现并立即重连，
+                # 否则要空等到 idle(600s) 才有动作，中间 300 秒没有订阅者、事件全丢。
+                if stop.is_set():
+                    print("[vrchat] subscribe stream ended, reconnecting", flush=True)
+                    time.sleep(1)
                     break
+                try:
+                    item = q.get(timeout=1.0)
+                except queue.Empty:
+                    if time.time() >= deadline:
+                        print(f"[vrchat] subscribe idle > {idle:.0f}s, reconnecting", flush=True)
+                        break
+                    continue
+                deadline = time.time() + idle
+                if item is None:
+                    continue
                 if isinstance(item, Exception):
                     print(f"[vrchat] subscribe error: {item}", flush=True)
                     time.sleep(3)

@@ -116,6 +116,11 @@ def _session_accepted(session_id: str) -> bool:
 
 def _push(event) -> None:
     text = getattr(event, "text", "") or ""
+    # 调度器给 assistant_message 加了 <agent_id>: 前缀（非 direct_send 时）；
+    # VRChat chatbox 不需要这个前缀，按配置的 agent_id 去掉。
+    _agent = (config.AGENT_ID or "").strip()
+    if _agent and text.startswith(_agent + ":"):
+        text = text[len(_agent) + 1:].lstrip()
     event_type = getattr(event, "type", "") or getattr(event, "event_type", "") or ""
     if not text:
         return
