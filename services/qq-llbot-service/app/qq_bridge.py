@@ -16,6 +16,7 @@ import base64
 import json
 import mimetypes
 import re
+from collections import deque
 from pathlib import Path
 from typing import Callable, Awaitable
 from urllib.parse import urlparse, urlunparse
@@ -274,6 +275,51 @@ def _strip_at(elements) -> str:
 
 
 
+
+# 当前登录账号的 uid（用于判断"引用的是不是 bot 自己发的消息"）
+_SELF_UID: str = ""
+
+
+def _quote_owner_uid(elem) -> str:
+    """从 quote id（形如 1|<uid>|<msg_id>）里取被引用消息的发送者 uid。"""
+    qid = _quote_id(elem)
+    parts = str(qid or "").split("|")
+    return parts[1].strip() if len(parts) >= 3 else ""
+
+
+
+# bot 自己发送过的消息 id（用于判断引用是不是引用了自己的消息）
+_SELF_SENT_IDS: "deque[str]" = deque(maxlen=300)
+# 被视为"自己"的说话者前缀（orchestrator 给 bot 消息加的 agent 前缀）
+_SELF_SPEAKER_PREFIXES = {"main"}
+_SELF_NICK = ""
+
+
+def _remember_sent_id(message_id: str) -> None:
+    mid = str(message_id or "").strip()
+    if mid:
+        _SELF_SENT_IDS.append(mid)
+
+
+def _quote_is_self(elem) -> bool:
+    """判断这条引用是否引用了 bot 自己的消息。
+
+    两条依据：
+      · quote id 命中 bot 自己发过的 message id
+      · 引用文本的说话者前缀是自己（如 `main:...`），或等于 bot 昵称
+    """
+    qid = _quote_id(elem)
+    if qid and qid in _SELF_SENT_IDS:
+        return True
+    preview = _quote_preview(elem, limit=200)
+    speaker = ""
+    if ":" in preview:
+        speaker = preview.split(":", 1)[0].strip()
+    if speaker and (speaker in _SELF_SPEAKER_PREFIXES or (_SELF_NICK and speaker == _SELF_NICK)):
+        return True
+    return False
+
+
 def _walk_elements(elements):
     """递归遍历元素树（引用/回复里的图片是嵌在 quote 子元素里的）。"""
     for elem in elements or []:
@@ -286,23 +332,35 @@ def _walk_elements(elements):
 def _extract_images(elements) -> list[str]:
     """提取消息中的图片 URL。
 
-    两种来源都要收：
-    1. typed `Image` 元素（Satori 标准）；
-    2. 文本里内嵌的 `<img src="…">`（QQ 图文消息 / 合并转发的常见形态）。
-    漏掉第 2 种会让"带图消息"的 images 为空，调度器的 3000ms 合并窗口也就不会生效。
+    两种来源：typed Image 元素、文本里内嵌的 <img src>。
+    引用的消息如果是 bot 自己发的，里面的图片不抽取 —— 否则每次引用自己的
+    贴图消息都会把图喂给模型触发识图。
     """
     urls: list[str] = []
-    for elem in _walk_elements(list(elements or [])):
-        if isinstance(elem, Image):
-            src = getattr(elem, "src", "") or ""
-            if src and src not in urls:
-                urls.append(src)
-            continue
-        kind = str(getattr(elem, "type", "") or "").strip().lower()
-        if kind in ("", "text"):
-            for src in _html_img_srcs(str(elem)):
-                if src not in urls:
+
+    def walk(elems):
+        for elem in elems or []:
+            kind = _element_kind(elem)
+            if kind in ("quote", "reply"):
+                if _quote_is_self(elem):
+                    continue
+                walk(getattr(elem, "children", None) or [])
+                continue
+            if isinstance(elem, Image):
+                src = getattr(elem, "src", "") or ""
+                if src and src not in urls:
                     urls.append(src)
+                continue
+            if kind in ("", "text"):
+                for src in _html_img_srcs(str(elem)):
+                    if src not in urls:
+                        urls.append(src)
+                continue
+            children = getattr(elem, "children", None) or []
+            if children:
+                walk(children)
+
+    walk(list(elements or []))
     return urls
 
 
@@ -494,6 +552,28 @@ class QQBridge:
             print(f"[qq-llbot] internal {path} EXC {type(exc).__name__}: {str(exc)[:100]}", flush=True)
             return None
 
+    async def _ensure_self_uid(self) -> None:
+        """确保知道当前账号的 uid（用于判断引用是否来自 bot 自己）。"""
+        global _SELF_UID
+        if _SELF_UID:
+            return
+        import aiohttp as _aiohttp
+
+        account = self._pick_account()
+        uin = str(getattr(account, "self_id", "") or "").strip()
+        if not uin:
+            return
+        try:
+            async with _aiohttp.ClientSession(timeout=_aiohttp.ClientTimeout(total=8)) as session:
+                payload = await self._internal_call(
+                    session, "users/getUidByUin", int(uin) if uin.isdigit() else uin
+                )
+                if isinstance(payload, str) and payload:
+                    _SELF_UID = payload
+                    print(f"[qq-llbot] self uid = {_SELF_UID}", flush=True)
+        except Exception:  # noqa: BLE001
+            pass
+
     async def _resolve_file_url(self, session: aiohttp.ClientSession, file_id: str,
                                 is_group: bool = False, peer_id: str = "") -> str:
         """把 llbot 的文件 id 换成下载地址。
@@ -582,6 +662,7 @@ class QQBridge:
                 )
                 return
 
+            await self._ensure_self_uid()
             content = _strip_at(elements)
             image_urls = _extract_images(elements)
             file_specs = _extract_files(elements)
@@ -684,7 +765,8 @@ class QQBridge:
         if cached is not None:
             account, event = cached
             try:
-                await account.send(event, msg)
+                sent = await account.send(event, msg)
+                _remember_sent_id(getattr(sent, "id", ""))
                 print(f"[qq-llbot] 已推送消息给 {session_id}", flush=True)
                 return True
             except Exception as e:
@@ -709,13 +791,15 @@ class QQBridge:
         try:
             if kind == "group":
                 # 群号就是 channel id
-                await account.send_message(target_id, msg)
+                sent = await account.send_message(target_id, msg)
+                _remember_sent_id(getattr(sent, "id", ""))
             else:
                 # 私聊：先拿 channel 再发。
                 # 注意不能用 send_private_message —— 它内部是 "".join(str(i) for i in message)，
                 # 会把元素列表拍平成纯文本，图片/文件语义全丢。
                 channel = await account.user_channel_create(user_id=target_id)
-                await account.send_message(channel, msg)
+                sent = await account.send_message(channel, msg)
+                _remember_sent_id(getattr(sent, "id", ""))
             print(f"[qq-llbot] 已推送消息给 {session_id}（重建目标路径）", flush=True)
             return True
         except Exception as e:

@@ -8,7 +8,7 @@
     "gateway-backend-service": "v1.1",
     "model-proxy-service": "v1.8",
     "openviking-context-service": "v1.11",
-    "qq-llbot-service": "v1.37",
+    "qq-llbot-service": "v1.40",
     "qq-official-service": "v1.1",
     "qq-onebot-service": "v1.1",
     "task-scheduler-service": "v1.5",
