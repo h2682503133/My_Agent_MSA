@@ -1,0 +1,213 @@
+"""抓帧循环：单次捕获，多用途复用。
+
+- 每一帧都进 vision（内部再降采样到 320×180）；
+- 每 push_every_n 帧才编码并推给 vrchat-service（供 AI image-view）；
+- 抓图放在独立线程，vision 永远取“最新一帧”，过期帧直接丢。
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+import urllib.request
+
+import cv2
+import numpy as np
+
+from . import win32
+
+
+class FrameSource:
+    def __init__(self, cfg) -> None:
+        self.cfg = cfg
+        self._lock = threading.Lock()
+        self._latest_bgr: np.ndarray | None = None
+        self._latest_jpeg: bytes | None = None
+        self._latest_ts: float = 0.0
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+        self.pid = int(cfg.capture.pid or 0)
+        self.window: win32.WindowInfo | None = None
+        self.last_error = ""
+        self.capture_ms = 0.0
+        self.frames = 0
+        self.pushed = 0
+        self.push_error = ""
+        self._original_size: tuple[int, int] | None = None
+        self.resized = False
+
+    # ── 生命周期 ─────────────────────────────────────────────
+
+    def start(self) -> None:
+        win32.ensure_dpi_aware()
+        self._thread = threading.Thread(target=self._loop, name="capture", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread:
+            self._thread.join(timeout=2.0)
+        if self.resized and self._original_size and self.cfg.capture.resize_restore:
+            win = self.window
+            if win is not None:
+                win32.resize_client(win.hwnd, *self._original_size)
+                self.resized = False
+                self._clear_resize_state()
+
+    # ── 对外 ─────────────────────────────────────────────────
+
+    def latest(self) -> tuple[np.ndarray | None, float]:
+        with self._lock:
+            return self._latest_bgr, self._latest_ts
+
+    def latest_jpeg(self) -> bytes | None:
+        with self._lock:
+            return self._latest_jpeg
+
+    def status(self) -> dict:
+        win = self.window
+        return {
+            "pid": self.pid,
+            "window": None if win is None else {
+                "pid": win.pid, "width": win.width, "height": win.height, "title": win.title,
+            },
+            "frames": self.frames,
+            "pushed": self.pushed,
+            "capture_ms": round(self.capture_ms, 2),
+            "last_error": self.last_error,
+            "push_error": self.push_error,
+            "fps": self.cfg.capture.fps,
+        }
+
+    # ── 内部 ─────────────────────────────────────────────────
+
+    def _save_resize_state(self, width: int, height: int) -> None:
+        """记录原始尺寸：进程被强杀时，下次可用 --restore-window 还原。"""
+        path = (self.cfg.capture.resize_state or "").strip()
+        if not path:
+            return
+        try:
+            import json
+            from pathlib import Path
+
+            Path(path).write_text(
+                json.dumps({"pid": self.pid, "width": int(width), "height": int(height)}),
+                encoding="utf-8",
+            )
+        except Exception:
+            pass
+
+    def _clear_resize_state(self) -> None:
+        path = (self.cfg.capture.resize_state or "").strip()
+        if not path:
+            return
+        try:
+            from pathlib import Path
+
+            Path(path).unlink(missing_ok=True)
+        except Exception:
+            pass
+
+    def _resolve_window(self) -> bool:
+        pid = self.pid
+        if not pid:
+            pid = win32.find_osc_owner_pid(self.cfg.osc.port)
+            if pid:
+                self.pid = pid
+        window = win32.pick_window(self.pid)
+        if window is None:
+            self.last_error = (
+                f"pid_not_found: {self.pid}" if self.pid
+                else "no_vrchat_window（没有窗口，也没检测到 OSC 端口持有者）"
+            )
+            self.window = None
+            return False
+        self.window = window
+        self.last_error = ""
+
+        target_w = int(self.cfg.capture.resize_width or 0)
+        target_h = int(self.cfg.capture.resize_height or 0)
+        if target_w > 0 and target_h > 0 and not self.resized:
+            if abs(window.width - target_w) > 32 or abs(window.height - target_h) > 32:
+                self._original_size = (window.width, window.height)
+                if win32.resize_client(window.hwnd, target_w, target_h):
+                    self._save_resize_state(window.width, window.height)
+                    import time as _t
+                    _t.sleep(0.8)
+                    renewed = win32.pick_window(self.pid)
+                    if renewed is not None:
+                        self.window = renewed
+                    self.resized = True
+        return True
+
+    def _loop(self) -> None:
+        interval = 1.0 / max(1.0, self.cfg.capture.fps)
+        n = 0
+        while not self._stop.is_set():
+            t0 = time.perf_counter()
+
+            if self.window is None or not win32.pick_window(self.pid):
+                if not self._resolve_window():
+                    time.sleep(1.0)
+                    continue
+
+            win = self.window
+            assert win is not None
+            raw = win32.capture_bgra(win.hwnd, win.width, win.height)
+            if raw is None or win32.is_mostly_black(raw):
+                self.last_error = "capture_failed_or_black"
+                time.sleep(0.3)
+                self._resolve_window()
+                continue
+
+            frame = np.frombuffer(raw, dtype=np.uint8).reshape(win.height, win.width, 4)
+            bgr = frame[:, :, :3].copy()
+            ts = time.time()
+
+            with self._lock:
+                self._latest_bgr = bgr
+                self._latest_ts = ts
+            self.frames += 1
+            self.capture_ms = (time.perf_counter() - t0) * 1000
+            self.last_error = ""
+
+            n += 1
+            if self.cfg.channel.push_enabled and n % max(1, self.cfg.capture.push_every_n) == 0:
+                self._push(bgr)
+
+            elapsed = time.perf_counter() - t0
+            if elapsed < interval:
+                time.sleep(interval - elapsed)
+
+    def _push(self, bgr: np.ndarray) -> None:
+        try:
+            h, w = bgr.shape[:2]
+            target_w = max(320, int(self.cfg.capture.push_width))
+            if w > target_w:
+                scale = target_w / w
+                bgr = cv2.resize(bgr, (target_w, int(h * scale)), interpolation=cv2.INTER_AREA)
+            ok, buf = cv2.imencode(
+                ".jpg", bgr,
+                [int(cv2.IMWRITE_JPEG_QUALITY), int(self.cfg.capture.push_quality)],
+            )
+            if not ok:
+                self.push_error = "jpeg_encode_failed"
+                return
+            jpeg = buf.tobytes()
+            with self._lock:
+                self._latest_jpeg = jpeg
+
+            req = urllib.request.Request(
+                self.cfg.channel.base + "/shot",
+                data=jpeg,
+                headers={"Content-Type": "image/jpeg"},
+                method="POST",
+            )
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            with opener.open(req, timeout=3) as resp:
+                resp.read()
+            self.pushed += 1
+            self.push_error = ""
+        except Exception as exc:  # noqa: BLE001
+            self.push_error = str(exc)

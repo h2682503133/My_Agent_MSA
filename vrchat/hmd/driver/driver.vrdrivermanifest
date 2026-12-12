@@ -1,0 +1,7 @@
+﻿{
+  "name": "vrc-hmd",
+  "directoryname": "vrc-hmd",
+  "resourceOnly": false,
+  "serialNumber": "VrcHmd-1",
+  "hmd_presence": true
+}

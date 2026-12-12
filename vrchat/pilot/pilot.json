@@ -1,0 +1,69 @@
+{
+  "http": {
+    "host": "127.0.0.1",
+    "port": 5401,
+    "token": ""
+  },
+  "capture": {
+    "pid": 0,
+    "fps": 10,
+    "push_every_n": 2,
+    "jpeg_width": 1280,
+    "jpeg_quality": 75,
+    "push_quality": 75,
+    "push_width": 1280,
+    "resize_width": 1600,
+    "resize_height": 900,
+    "resize_restore": true
+  },
+  "osc": {
+    "host": "127.0.0.1",
+    "port": 9000,
+    "query_port": 0,
+    "query_host": "127.0.0.1"
+  },
+  "channel": {
+    "base": "http://127.0.0.1:5301",
+    "push_enabled": true
+  },
+  "vision": {
+    "enabled": true,
+    "fps": 15,
+    "width": 320,
+    "height": 180,
+    "vfov_deg": 60.0,
+    "flow": {
+      "enabled": true
+    },
+    "horizon": {
+      "enabled": true
+    },
+    "freespace": {
+      "enabled": true
+    }
+  },
+  "tracking": {
+    "enabled": false
+  },
+  "glassvr": {
+    "enabled": true,
+    "host": "127.0.0.1",
+    "hmd_port": 9100,
+    "tracker_ports": [
+      9201,
+      9202,
+      9203,
+      9204,
+      9205,
+      9206,
+      9207,
+      9208
+    ],
+    "rate_hz": 60,
+    "controller_type": "index"
+  },
+  "emote": {
+    "enabled": false,
+    "address": "/avatar/parameters/VRCEmote"
+  }
+}

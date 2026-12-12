@@ -41,7 +41,7 @@
 
 ```
 ┌──────────────── Windows 本地 ─────────────────────────┐
-│  vrc-adapter（新，独立进程，Python）                   │
+│  vrc-pilot（新，独立进程，Python）                   │
 │   ├─ capture    PrintWindow（ctypes，无 pywin32）      │
 │   ├─ ocr        聊天输入读取（复用现有逻辑）            │
 │   ├─ osc        动作发送 + AngularY 读取               │
@@ -64,13 +64,49 @@
 
 | 组件 | 职责 | 不负责 |
 |---|---|---|
-| `vrc-adapter` | 捕获、OCR、OSC、视觉闭环、本地 HTTP | 对话、AI 逻辑 |
+| `vrc-pilot` | 捕获、OCR、OSC、视觉闭环、本地 HTTP | 对话、AI 逻辑 |
 | `admin_panel` | UI、配置、日志、人工触发 | 捕获/OCR/OSC/CV（逐步迁出） |
 | `vrchat-service` | 文本解析、任务提交、回复订阅、最新帧缓存（供 `image-view`） | 视觉决策 |
 
+### 组件分类：`vrchat/` 目录
+
+凡是**必须依赖 Windows 宿主机**才能工作的组件，统一放仓库顶层的 `vrchat/` 下（与跑在集群里的 `services/` 明确分开）：
+
+```
+My_Agent_MSA/
+├── services/            # 容器服务（集群内）
+├── vrchat/             # 依赖 Windows 宿主的组件
+│   └── vrc-pilot/       # 捕获 / OCR / OSC / 视觉闭环
+├── admin-panel/         # WPF 面板（暂时留原处，后续可迁入 vrchat/）
+├── config/ deploy/ docs/
+```
+
+判定标准：**需要 Win32 窗口句柄、本机输入设备、或本机 127.0.0.1 端口的组件** → 进 `vrchat/`。
+典型例子：窗口捕获、全局热键、OSC（VRChat 只监听本机）、本地 OCR。
+
+### 命名与部署形态
+
+| 角色 | 名称 | 职责 |
+|---|---|---|
+| 集群侧 | `vrchat-service`（保持原名） | 决定做什么：解析、会话、任务路由 |
+| Windows 侧组件 | **`vrc-pilot`** | 负责怎么做：捕获、OCR、OSC、视觉闭环 |
+
+两种部署形态，接口必须同时支持：
+
+- **形态 A：同机（已采用）**：`vrc-pilot` 与 `vrchat-service` 都在 Windows 宿主，接口走 `127.0.0.1`，可不鉴权；
+  - 但**面板不写死组件位置**：`admin-panel` 的 VRChat 页提供「执行端地址」「执行端目录」两项配置，
+    默认 `http://127.0.0.1:5401`，可改成本机其它端口或远端地址；目录留空表示只连不负责启动。
+- **形态 B：跨机**（未来）：`vrchat-service` 在 Linux 集群、`vrc-pilot` 在另一台 Windows，经网络访问：
+  - 监听地址可配置（不写死 localhost）；
+  - **必须 token 鉴权**（否则任何人都能驱动 avatar 的 OSC）；
+  - 帧流按带宽抽帧 + 降分辨率；
+  - 断线自动重连（`vrc-pilot` 主动重连 + 心跳）。
+
+> 关键：接口从第一天就按“可远程”设计，否则以后要重写。
+
 ### 为什么这样拆
 
-- **帧只抓一次**：adapter 内部 15 fps 供 vision；5–10 fps 压 640×360 推给 `vrchat-service` 供 AI 看图；
+- **帧只抓一次**：vrc-pilot 内部 15 fps 供 vision；5–10 fps 压 640×360 推给 `vrchat-service` 供 AI 看图；
 - **视觉闭环不依赖集群**：k8s 挂了，本地避障仍然可用；
 - **面板可渐进瘦身**：先搬捕获/OCR/OSC，UI 不动，随时可回退。
 
@@ -172,10 +208,10 @@ elif free.center > 0.6   → 前进 0.3s
 
 | 阶段 | 内容 | 验收 |
 |---|---|---|
-| **P1 骨架** | adapter `/health` `/capture` `/osc` `/vision` | 本机 curl 通；抓图尺寸与真实窗口一致（DPI 正确） |
+| **P1 骨架** | `vrc-pilot` `/health` `/capture` `/osc` `/vision` | 本机 curl 通；抓图尺寸与真实窗口一致（DPI 正确） |
 | **P2 离线校准** | 真实截图跑 flow/horizon/freespace，输出四指标 | 在暗光/复杂贴图场景下 TTC 与 pitch 稳定（抖动 < 15%） |
 | **P3 保守闭环** | 只做"TTC 小→停"和"横向偏差→小转"，默认关闭 | 走廊里能直行 10 米不撞墙 |
-| **P4 面板迁移** | 面板改用 adapter 的 `/capture` `/osc`，删旧代码 | 功能等价，UI 无回归 |
+| **P4 面板迁移** | 面板改用 vrc-pilot 的 `/capture` `/osc`，删旧代码 | 功能等价，UI 无回归 |
 | **P5 性能调优** | 抓图线程与 vision 解耦、丢过期帧 | 端到端延迟 < 80 ms |
 
 ---
@@ -216,7 +252,36 @@ elif free.center > 0.6   → 前进 0.3s
 
 ## 10. 待确认
 
-1. adapter 是否也用 Python 写 OCR（现有 OCR 在 C# 面板里，迁移需重写一版 `Windows.Media.Ocr` 调用或换 `tesseract`）？
+1. vrc-pilot 的 OCR 用哪个实现（现有 OCR 在 C# 面板里，迁移需重写一版 `Windows.Media.Ocr` 调用或换 `tesseract`）？
 2. vision 帧率与 AI 推流帧率是否分开（15 vs 5）？
 3. 闭环默认关闭，还是给个"自动行走"开关放面板？
-4. 是否需要把 adapter 也纳入仓库的 `services/` 结构，还是单列 `tools/vrc-adapter`？
+4. 仓库位置：`vrchat/pilot/`（归类到“依赖 Windows 宿主”的组件目录）。
+
+## 11. 骨骼动作播放（S1，进行中）
+
+目标：用生成式动作模型（Kimodo / ARDY）驱动 avatar，替代/补充现在的 GoGoLoco 预设姿势。
+
+链路：
+
+`
+文本 + 轨迹约束 → Kimodo/ARDY 生成 SOMA 77 关节轨迹
+  → 重定向到 VRChat 的 8 个 OSC tracker（髋/胸/双脚/双膝/双肘）
+  → /tracking/trackers/{1..8}/position + /rotation
+  → VRChat 全身 IK
+`
+
+现状（2026-11-30）：
+
+- ✅ rc-pilot 已有 pilot/motion.py：读 .npz/.json 骨骼轨迹 → 重定向 → 按时序推 OSC；
+- ✅ CLI --play-motion 与 HTTP POST /motion/play、/motion/stop；
+- ✅ 数据链自检通过（120 帧 @30fps → 1928 个 OSC 包，地址/数值/时序正确）；
+- ⏳ **未知**：VRChat 是否采用这些 tracker（需要 VR 模式 + 全身 IK）。
+
+前置条件与风险：
+
+| 项 | 说明 |
+|---|---|
+| VR 运行时 | 桌面模式推 tracker 无效；当前机器未装 SteamVR，走「SteamVR + null HMD」方案 |
+| tracker 角色 | 编号→身体部位由 VRChat 内配置决定，需实测校准 |
+| 世界锚定 | timer 是世界坐标，我们读不到 avatar 世界位置，需要积分虚拟根节点并定期校正 |
+| 与 GoGoLoco 冲突 | FBT 生效后会用 IK 覆盖 Go/ 姿势，需分场景 |
