@@ -223,7 +223,9 @@ def split_context_messages(messages: list[dict]) -> tuple[list[dict], list[dict]
             profile.append(message)
         elif content.startswith(SUMMARY_MARKER):
             summary.append(message)
-        elif content.startswith(MEMORY_MARKER):
+        elif content.startswith(MEMORY_MARKER) or content.startswith("【长期记忆") or content.startswith("【相关记忆】"):
+            # 记忆子块（【长期记忆-偏好】/【长期记忆-事件】…）也必须归到 memory，
+            # 否则会被当成对话历史，导致【短期记忆窗口】提示插在记忆块中间。
             memory.append(message)
         else:
             history.append(message)
@@ -858,6 +860,42 @@ def tool_level(tool: dict) -> int:
     return max(levels) if levels else 4
 
 
+
+NATIVE_TOOL_NOTE = (
+    "当前会话已启用**原生工具调用**：需要工具时直接发起 function call，"
+    "不要再输出「工具调用:工具名|参数」这类文本行（那是文本协议模式的写法）。"
+    "参数请按工具定义传 JSON；一次可以调用一个或多个工具。"
+)
+
+
+def _exclude_catalog_section(options: dict, section_id: str) -> dict:
+    """从目录选项里排除某个 section（兼容 include 列表 / include-exclude 写法）。"""
+    out = dict(options or {})
+    raw = out.get("sections")
+    if isinstance(raw, list):
+        # ["*"] 这种通配写法无法靠过滤表达排除，改写成 include+exclude
+        names = [str(s) for s in raw]
+        if "*" in names:
+            out["sections"] = {"include": names, "exclude": [section_id]}
+        else:
+            out["sections"] = [s for s in raw if str(s) != section_id]
+    elif isinstance(raw, dict):
+        cur = dict(raw)
+        inc = cur.get("include")
+        if isinstance(inc, list):
+            keep = [s for s in inc if str(s) != section_id]
+            cur["include"] = keep or ["*"]
+        exc = cur.get("exclude")
+        exc_list = list(exc) if isinstance(exc, list) else []
+        if section_id not in exc_list:
+            exc_list.append(section_id)
+        cur["exclude"] = exc_list
+        out["sections"] = cur
+    else:
+        out["sections"] = {"include": ["*"], "exclude": [section_id]}
+    return out
+
+
 def render_tool_catalog(
     catalog: dict,
     options: dict | None = None,
@@ -897,6 +935,7 @@ def build_tool_injection(
     declared_name: str,
     agent_id: str = "",
     allowed_levels: set[int] | None = None,
+    native_tools: bool = False,
 ) -> str:
     """构建某智能体的 TOOL 注入文本；无内容返回 ""。
 
@@ -934,7 +973,13 @@ def build_tool_injection(
         debug_log("[tool] 全局 TOOL.json 缺失或为空，仅注入 TOOL.md 正文")
         return body
 
+    if native_tools:
+        # 原生 function calling：提示词里不能再教模型输出「工具调用:」文本行，
+        # 否则模型会按文本协议回答（实测 doubao 等会照做）。
+        options = _exclude_catalog_section(options, "调用格式")
     text = render_tool_catalog(catalog, options, allowed_levels)
+    if native_tools:
+        text = NATIVE_TOOL_NOTE + ("\n\n" + text if text else "")
     if body:
         if str(options.get("body_position") or "after").strip().lower() == "before":
             text = f"{body}\n\n{text}" if text else body
@@ -1100,7 +1145,8 @@ class ContextBuilder:
                     debug_log(f"[tool] 解析用户可用档位失败（按不过滤处理）: {exc}")
                     _allowed = None
                 tool_content = build_tool_injection(
-                    prompt_dir, filename, agent_id=agent.id, allowed_levels=_allowed
+                    prompt_dir, filename, agent_id=agent.id, allowed_levels=_allowed,
+                    native_tools=bool(self._config.get("native_tools")),
                 )
                 if tool_content:
                     parts.tool_indexes.append(len(parts.messages))
