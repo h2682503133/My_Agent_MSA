@@ -17,7 +17,8 @@
           ],
           "model_profile": "default-main"
         }
-      }
+      },
+      "native_tools": true
     },
     "tool": {
       "model_profile": "default-tool",

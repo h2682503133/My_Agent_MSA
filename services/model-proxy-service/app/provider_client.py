@@ -572,6 +572,14 @@ class ProviderClient:
         for key, value in params.items():
             if key == "stream":
                 body[key] = _to_bool(value)
+            elif key == "tools":
+                # 原生工具：orchestrator 以 JSON 字符串传入，这里还原成数组
+                try:
+                    body["tools"] = json.loads(value) if isinstance(value, str) else value
+                except Exception:  # noqa: BLE001
+                    pass
+            elif key == "tool_choice":
+                body["tool_choice"] = value
             else:
                 body[key] = self._coerce_sampling_value(key, value)
 
@@ -600,7 +608,27 @@ class ProviderClient:
 
         headers = self._base_headers(profile)
 
-        response = self._request(method, api_url, headers, body)
+        # 原生工具能力：provider 默认值 + 模型级 supports_tools 覆盖
+        if body.get("tools"):
+            supported = profile.get("supports_tools")
+            if supported is None:
+                supported = str(profile.get("provider") or "").lower() != "ollama"
+            if not supported:
+                body.pop("tools", None)
+                body.pop("tool_choice", None)
+
+        had_tools = bool(body.get("tools"))
+        try:
+            response = self._request(method, api_url, headers, body)
+        except Exception as exc:  # noqa: BLE001
+            # 模型不支持 tools 参数时回退纯文本协议（工具调用:xxx）
+            if had_tools and "400" in str(exc):
+                print(f"[model-proxy] {model} 不兼容 tools，回退文本协议: {str(exc)[:80]}", flush=True)
+                body.pop("tools", None)
+                body.pop("tool_choice", None)
+                response = self._request(method, api_url, headers, body)
+            else:
+                raise
         data = response.json()
 
         text, finish_reason, tool_text = self._parse_openai_compatible(data)
@@ -624,8 +652,9 @@ class ProviderClient:
         except Exception:
             reasoning = ""
 
-        if tool_text and not text:
-            text = tool_text
+        if tool_text:
+            # 原生工具调用：无论有没有正文都要拼上协议行，orchestrator 靠它执行工具
+            text = (text.rstrip() + "\n" + tool_text).strip() if text else tool_text
         elif not text and finish_reason == "content_filter":
             text = "【模型输出被安全策略拦截，请调整措辞后重试】"
 

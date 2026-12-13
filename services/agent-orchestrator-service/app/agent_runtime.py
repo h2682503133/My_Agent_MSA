@@ -1,3 +1,4 @@
+import json
 import re
 import threading
 import time
@@ -17,6 +18,7 @@ from app.context_builder import (
     SystemPromptParts,
     image_receive_enabled,
     load_system_settings,
+    load_tool_catalog,
     prompt_revision,
 )
 from app.context_client import AUTHOR_IN_CONTENT_KEY, ContextClient
@@ -127,6 +129,50 @@ def _check_cross_send(user_id: str, tool_name: str) -> str:
         return f"❌ 跨用户发消息被限流：L1 权限每 10 分钟只能发一条（还需等待 {wait} 秒）"
     _CROSS_SEND_TS[user_id] = now
     return ""
+
+
+def _native_tools_json() -> str:
+    """把全局 TOOL.json 的工具目录转成 OpenAI tools 数组（JSON 字符串）。
+
+    参数统一成 {"args": ["..."]}，model-proxy 收到 tool_calls 后会按值顺序拼回
+    「工具调用:name|arg1|arg2」文本，orchestrator 的现有解析不用改。
+    """
+    try:
+        catalog = load_tool_catalog()
+    except Exception:  # noqa: BLE001
+        return ""
+    tools: list[dict] = []
+    seen: set[str] = set()
+    for section in catalog.get("sections") or []:
+        if not isinstance(section, dict):
+            continue
+        for tool in section.get("tools") or []:
+            if not isinstance(tool, dict):
+                continue
+            name = str(tool.get("name") or "").strip()
+            if not name or name in seen:
+                continue
+            seen.add(name)
+            tools.append({
+                "type": "function",
+                "function": {
+                    "name": name,
+                    "description": str(tool.get("desc") or "").strip()[:60],
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "arg": {
+                                "type": "string",
+                                "description": (str(tool.get("args") or "").strip()
+                                                + "（多个参数用 | 分隔）")[:50],
+                            },
+                        },
+                        "required": [],
+                    },
+                },
+            })
+    return json.dumps(tools, ensure_ascii=False) if tools else ""
+
 
 class AgentRuntime:
     """
@@ -1376,6 +1422,13 @@ class AgentRuntime:
         for _key in _SAMPLE_PARAM_KEYS:
             if _key in effective and effective[_key] is not None:
                 params[_key] = effective[_key]
+        # 原生工具：按 agent 配置开关（默认关闭，避免所有模型都背 50 个工具的额外 token）；
+        # model-proxy 再按模型能力决定是否真的发 tools，不支持时自动回退文本协议。
+        if effective.get("native_tools"):
+            _tools_json = _native_tools_json()
+            if _tools_json:
+                params["tools"] = _tools_json
+                params["tool_choice"] = "auto"
 
         # 两阶段世界书：仅用户请求轮 + files 声明 world_info.md + 无图片（多模态轮保持单次）
         # 判定在 context_builder.build_send_context 里完成（two_phase_world_info）
