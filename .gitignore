@@ -44,7 +44,7 @@ config/openviking/root_api_key.local
 
 # æœ¬ä¼šè¯ä¸´æ—¶è„šæœ¬/äº§ç‰©ï¼ˆä¸è¦æäº¤ï¼‰
 Temp/
-# VRC Ïà¹Ø£º±àÒë²úÎï / ÔËĞĞÊ±×´Ì¬ / Éú³ÉµÄ¶¯×÷Êı¾İ
+# VRC ï¿½ï¿½Ø£ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ / ï¿½ï¿½ï¿½ï¿½Ê±×´Ì¬ / ï¿½ï¿½ï¿½ÉµÄ¶ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½
 vrchat/hmd/driver/bin/
 vrchat/hmd/driver/*.obj
 vrchat/pilot/.pilot-resize.json
@@ -53,3 +53,4 @@ vrchat/pilot/**/__pycache__/
 vrchat/vrspace/*.exe
 vrchat/vrspace/*.obj
 vrchat/pilot/poses/*.bak.json
+temp.txt

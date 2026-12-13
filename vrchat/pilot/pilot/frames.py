@@ -18,8 +18,13 @@ from . import win32
 
 
 class FrameSource:
-    def __init__(self, cfg) -> None:
+    def __init__(self, cfg, *, pid: int | None = None,
+                 allow_resize: bool | None = None,
+                 auto_detect: bool = True,
+                 pid_resolver=None,
+                 name: str = "ai") -> None:
         self.cfg = cfg
+        self.name = name
         self._lock = threading.Lock()
         self._latest_bgr: np.ndarray | None = None
         self._latest_jpeg: bytes | None = None
@@ -27,7 +32,14 @@ class FrameSource:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
-        self.pid = int(cfg.capture.pid or 0)
+        self.pid = int(cfg.capture.pid if pid is None else (pid or 0))
+        # 主人那只绝不能改窗口尺寸（会动用户的窗口），所以允许按实例关掉
+        self.allow_resize = (int(cfg.capture.resize_width or 0) > 0) if allow_resize is None else bool(allow_resize)
+        self.auto_detect = bool(auto_detect)
+        self.pid_resolver = pid_resolver
+        # 只有 AI 那只的画面才推给渠道；主人的窗口不推（否则 AI 会看到主人的视角）
+        self.push_enabled = bool(cfg.channel.push_enabled) and name == "ai"
+
         self.window: win32.WindowInfo | None = None
         self.last_error = ""
         self.capture_ms = 0.0
@@ -36,6 +48,7 @@ class FrameSource:
         self.push_error = ""
         self._original_size: tuple[int, int] | None = None
         self.resized = False
+        self._next_resolve_ts = 0.0
 
     # ── 生命周期 ─────────────────────────────────────────────
 
@@ -65,10 +78,26 @@ class FrameSource:
         with self._lock:
             return self._latest_jpeg
 
+    def jpeg(self, quality: int = 75) -> bytes | None:
+        """取一帧 JPEG：有缓存就用缓存，没有（比如不推帧的主人帧源）就现编码。"""
+        with self._lock:
+            cached = self._latest_jpeg
+            frame = self._latest_bgr
+        if cached:
+            return cached
+        if frame is None:
+            return None
+        ok, buf = cv2.imencode(".jpg", frame,
+                               [int(cv2.IMWRITE_JPEG_QUALITY), int(quality)])
+        return buf.tobytes() if ok else None
+
     def status(self) -> dict:
         win = self.window
         return {
+            "name": self.name,
             "pid": self.pid,
+            "auto_detect": self.auto_detect,
+            "allow_resize": self.allow_resize,
             "window": None if win is None else {
                 "pid": win.pid, "width": win.width, "height": win.height, "title": win.title,
             },
@@ -111,11 +140,22 @@ class FrameSource:
 
     def _resolve_window(self) -> bool:
         pid = self.pid
-        if not pid:
+        if not pid and self.auto_detect:
             pid = win32.find_osc_owner_pid(self.cfg.osc.port)
             if pid:
                 self.pid = pid
-        window = win32.pick_window(self.pid)
+        # 注意：pid=0 时不能调 pick_window(0)，它的语义是"随便取第一个窗口"，
+        # 那会让主人帧源抓到 AI 的窗口。没 pid 就是没绑定。
+        window = win32.pick_window(self.pid) if self.pid else None
+        # 主人那只的 pid 会随实例重启变化：找不到时用 resolver 重新认一次（限流，别每帧都查）
+        if window is None and self.pid_resolver is not None:
+            now = time.monotonic()
+            if now >= self._next_resolve_ts:
+                self._next_resolve_ts = now + 3.0
+                fresh = int(self.pid_resolver() or 0)
+                if fresh and fresh != self.pid:
+                    self.pid = pid = fresh
+                    window = win32.pick_window(pid)
         if window is None:
             self.last_error = (
                 f"pid_not_found: {self.pid}" if self.pid
@@ -128,7 +168,7 @@ class FrameSource:
 
         target_w = int(self.cfg.capture.resize_width or 0)
         target_h = int(self.cfg.capture.resize_height or 0)
-        if target_w > 0 and target_h > 0 and not self.resized:
+        if self.allow_resize and target_w > 0 and target_h > 0 and not self.resized:
             if abs(window.width - target_w) > 32 or abs(window.height - target_h) > 32:
                 self._original_size = (window.width, window.height)
                 if win32.resize_client(window.hwnd, target_w, target_h):
@@ -147,13 +187,23 @@ class FrameSource:
         while not self._stop.is_set():
             t0 = time.perf_counter()
 
-            if self.window is None or not win32.pick_window(self.pid):
+            current = win32.pick_window(self.pid) if self.pid else None
+            if current is None:
                 if not self._resolve_window():
                     time.sleep(1.0)
                     continue
+                current = self.window
+            elif (self.window is None
+                  or current.width != self.window.width
+                  or current.height != self.window.height
+                  or current.hwnd != self.window.hwnd):
+                # 窗口被 resize / 换了句柄：必须刷新，否则按旧尺寸抓会截错区域
+                self.window = current
 
             win = self.window
-            assert win is not None
+            if win is None:
+                time.sleep(1.0)
+                continue
             raw = win32.capture_bgra(win.hwnd, win.width, win.height)
             if raw is None or win32.is_mostly_black(raw):
                 self.last_error = "capture_failed_or_black"
@@ -173,7 +223,7 @@ class FrameSource:
             self.last_error = ""
 
             n += 1
-            if self.cfg.channel.push_enabled and n % max(1, self.cfg.capture.push_every_n) == 0:
+            if self.push_enabled and n % max(1, self.cfg.capture.push_every_n) == 0:
                 self._push(bgr)
 
             elapsed = time.perf_counter() - t0

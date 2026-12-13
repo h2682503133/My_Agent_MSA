@@ -1,0 +1,15 @@
+# pilot 运行态文件：每次运行都会重写，不该入库
+.pilot-resize.json
+.pilot-chatbox-cursor.json
+*.tmp
+
+# VRChat Web API 凭据（VRC_API_USER / VRC_API_PASS / VRC_API_TOTP）
+.vrc_secret.json
+# 登录 session 缓存（等同于登录票据）
+.vrc_session.json
+
+# 账号登录态快照：等同登录票据，绝不入库
+accounts/
+
+__pycache__/
+*.pyc

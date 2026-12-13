@@ -34,9 +34,10 @@ class CaptureConfig:
 @dataclass
 class OscConfig:
     host: str = "127.0.0.1"
-    port: int = 9000
+    port: int = 9000            # AI 实例的 OSC 输入端口（双端口方案下改成 9010）
     query_host: str = "127.0.0.1"
     query_port: int = 0
+    owner_port: int = 0         # 主人实例的 OSC 端口；>0 时按端口精确认主人（免排除法）
 
 
 @dataclass
@@ -79,6 +80,82 @@ class GlassVrConfig:
 
 
 @dataclass
+class ChatboxConfig:
+    """VRChat chatbox 出口（宿主侧唯一的 OSC 发送方）+ 集群回复拉取。
+
+    背景：P4 之后 admin-panel 的 OSC 实现已删；集群 vrchat-service 虽实现了 chatbox，
+    但在 pod 内发往 127.0.0.1:9000 到不了宿主。因此由 pilot 承担发送。
+    """
+    enabled: bool = True
+    max_chars: int = 144          # VRChat 单条上限
+    min_interval: float = 1.5     # 两条之间最小间隔（秒），否则会被吞
+    merge_lines: bool = True      # 合并相邻短行，减少发送条数
+    typing: bool = True           # 先发 /chatbox/typing 再发正文
+    typing_max_ms: int = 1200     # "正在输入"时长上限（按字数估算）
+    notify: bool = False          # 默认不响通知音
+    queue_max: int = 64
+    strip_blocks: bool = True     # 剥掉 ⟦vrc:…⟧ 帧块（服务端 /replies 里没剥）
+    # ── 拉取侧 ──
+    pull_enabled: bool = True
+    replies_path: str = "/replies"
+    poll_interval: float = 2.0    # 服务端 deque(maxlen=200)，别调太大
+    send_backlog: bool = False    # 首次启动是否把历史回复也发一遍
+    types: list[str] = field(default_factory=lambda: ["assistant_message"])
+    timeout: float = 3.0
+    max_batch: int = 50
+    cursor_path: str = ""         # 空 = 不持久化游标（重启会重播）
+
+
+@dataclass
+class ChatInputConfig:
+    """主人输入框 OCR → /submit。
+
+    主人那只实例**没有 OSC**（9000 被先生起的 AI 实例占住），所以只能按排除法认：
+    所有 VRChat 窗口的 pid − AI pid。候选不唯一就返回 0，绝不猜。
+    """
+    enabled: bool = False         # 默认关：确认能认出主人那只之后再开
+    pid: int = 0                  # 0 = 排除法自动识别
+    poll_interval: float = 1.5
+    stable_seconds: float = 3.0   # 文字不变这么久才算"说完了"（1.2s 太容易抢话）
+    min_chars: int = 2
+    dedupe_history: int = 5      # 已投递历史长度：命中历史就不再投
+    submit_enabled: bool = True   # False = 只读不提交（调试 OCR 用）
+    submit_path: str = "/submit"
+    timeout: float = 8.0
+
+
+@dataclass
+class ActionsConfig:
+    """⟦vrc:…⟧ 动作段的执行器（走 PoseSink / GlassVR，不走 VRChat OSC tracker）。"""
+    enabled: bool = True
+    head_seconds: float = 0.8        # 点头/摇头这类"做一下就回正"的保持时长
+    default_posture: str = "stand"
+    scale: float = 1.0               # 整体身高缩放：states.json 的坐标一律乘这个数
+
+
+@dataclass
+class InvitesConfig:
+    """用 Web API 自动同意邀请（VR 模式下不方便开菜单）。
+
+    凭据放在环境变量 VRC_API_USER / VRC_API_PASS / VRC_API_TOTP，
+    或 `secret_path` 指向的本地 json（默认 `.vrc_secret.json`，已 gitignore）。
+    """
+    enabled: bool = False
+    interval: float = 10.0
+    accept_friend_request: bool = False   # 加好友默认交给人
+    secret_path: str = ""
+    session_path: str = ""                # 登录 session 缓存（默认 .vrc_session.json）
+
+
+@dataclass
+class AvatarConfig:
+    """把身高锁成固定值（VRChat 每次启动会回到模型原生高度）。"""
+    height: float = 0.0          # 目标身高（米）；0 = 不干预
+    interval: float = 5.0
+    tolerance: float = 0.02
+
+
+@dataclass
 class EmoteConfig:
     """VRChat 自带 emote（/avatar/parameters/VRCEmote）的降级通道。
 
@@ -99,6 +176,11 @@ class PilotConfig:
     tracking: TrackingConfig = field(default_factory=TrackingConfig)
     glassvr: GlassVrConfig = field(default_factory=GlassVrConfig)
     emote: EmoteConfig = field(default_factory=EmoteConfig)
+    chatbox: ChatboxConfig = field(default_factory=ChatboxConfig)
+    chat_input: ChatInputConfig = field(default_factory=ChatInputConfig)
+    actions: ActionsConfig = field(default_factory=ActionsConfig)
+    invites: InvitesConfig = field(default_factory=InvitesConfig)
+    avatar: AvatarConfig = field(default_factory=AvatarConfig)
 
     @staticmethod
     def load(path: str | Path | None) -> "PilotConfig":
@@ -106,7 +188,9 @@ class PilotConfig:
         if path:
             p = Path(path).expanduser()
             if p.is_file():
-                raw = json.loads(p.read_text(encoding="utf-8"))
+                # utf-8-sig：容忍 Windows 编辑器（记事本 / PowerShell Set-Content）写出的 BOM，
+                # 纯 utf-8 会因为 BOM 抛 "Unexpected UTF-8 BOM" 直接启动失败
+                raw = json.loads(p.read_text(encoding="utf-8-sig"))
                 cfg._apply(raw)
         cfg._apply_env()
         return cfg
@@ -140,6 +224,7 @@ class PilotConfig:
             port=int(o.get("port", self.osc.port)),
             query_host=str(o.get("query_host", self.osc.query_host)),
             query_port=int(o.get("query_port", self.osc.query_port)),
+            owner_port=int(o.get("owner_port", self.osc.owner_port) or 0),
         )
         ch = raw.get("channel") or {}
         self.channel = ChannelConfig(
@@ -163,6 +248,60 @@ class PilotConfig:
         self.emote = EmoteConfig(
             enabled=bool(em.get("enabled", self.emote.enabled)),
             address=str(em.get("address", self.emote.address)),
+        )
+        cb = raw.get("chatbox") or {}
+        self.chatbox = ChatboxConfig(
+            enabled=bool(cb.get("enabled", self.chatbox.enabled)),
+            max_chars=int(cb.get("max_chars", self.chatbox.max_chars)),
+            min_interval=float(cb.get("min_interval", self.chatbox.min_interval)),
+            merge_lines=bool(cb.get("merge_lines", self.chatbox.merge_lines)),
+            typing=bool(cb.get("typing", self.chatbox.typing)),
+            typing_max_ms=int(cb.get("typing_max_ms", self.chatbox.typing_max_ms)),
+            notify=bool(cb.get("notify", self.chatbox.notify)),
+            queue_max=int(cb.get("queue_max", self.chatbox.queue_max)),
+            strip_blocks=bool(cb.get("strip_blocks", self.chatbox.strip_blocks)),
+            pull_enabled=bool(cb.get("pull_enabled", self.chatbox.pull_enabled)),
+            replies_path=str(cb.get("replies_path", self.chatbox.replies_path)),
+            poll_interval=float(cb.get("poll_interval", self.chatbox.poll_interval)),
+            send_backlog=bool(cb.get("send_backlog", self.chatbox.send_backlog)),
+            types=[str(x) for x in (cb.get("types") or self.chatbox.types)],
+            timeout=float(cb.get("timeout", self.chatbox.timeout)),
+            max_batch=int(cb.get("max_batch", self.chatbox.max_batch)),
+            cursor_path=str(cb.get("cursor_path", self.chatbox.cursor_path) or ""),
+        )
+        ci = raw.get("chat_input") or {}
+        self.chat_input = ChatInputConfig(
+            enabled=bool(ci.get("enabled", self.chat_input.enabled)),
+            pid=int(ci.get("pid", self.chat_input.pid) or 0),
+            poll_interval=float(ci.get("poll_interval", self.chat_input.poll_interval)),
+            stable_seconds=float(ci.get("stable_seconds", self.chat_input.stable_seconds)),
+            min_chars=int(ci.get("min_chars", self.chat_input.min_chars)),
+            dedupe_history=int(ci.get("dedupe_history", self.chat_input.dedupe_history)),
+            submit_enabled=bool(ci.get("submit_enabled", self.chat_input.submit_enabled)),
+            submit_path=str(ci.get("submit_path", self.chat_input.submit_path)),
+            timeout=float(ci.get("timeout", self.chat_input.timeout)),
+        )
+        ac = raw.get("actions") or {}
+        self.actions = ActionsConfig(
+            enabled=bool(ac.get("enabled", self.actions.enabled)),
+            head_seconds=float(ac.get("head_seconds", self.actions.head_seconds)),
+            default_posture=str(ac.get("default_posture", self.actions.default_posture)),
+            scale=float(ac.get("scale", self.actions.scale)),
+        )
+        iv = raw.get("invites") or {}
+        self.invites = InvitesConfig(
+            enabled=bool(iv.get("enabled", self.invites.enabled)),
+            interval=float(iv.get("interval", self.invites.interval)),
+            accept_friend_request=bool(iv.get("accept_friend_request",
+                                             self.invites.accept_friend_request)),
+            secret_path=str(iv.get("secret_path", self.invites.secret_path) or ""),
+            session_path=str(iv.get("session_path", self.invites.session_path) or ""),
+        )
+        av = raw.get("avatar") or {}
+        self.avatar = AvatarConfig(
+            height=float(av.get("height", self.avatar.height) or 0.0),
+            interval=float(av.get("interval", self.avatar.interval)),
+            tolerance=float(av.get("tolerance", self.avatar.tolerance)),
         )
         v = raw.get("vision") or {}
         providers = dict(self.vision.providers)
@@ -201,3 +340,12 @@ class PilotConfig:
         pid = os.environ.get("VRC_PILOT_PID")
         if pid:
             self.capture.pid = int(pid)
+        chatbox = os.environ.get("VRC_PILOT_CHATBOX")
+        if chatbox is not None:
+            self.chatbox.enabled = chatbox not in ("0", "false", "False", "")
+        pull = os.environ.get("VRC_PILOT_CHATBOX_PULL")
+        if pull is not None:
+            self.chatbox.pull_enabled = pull not in ("0", "false", "False", "")
+        min_interval = os.environ.get("VRC_PILOT_CHATBOX_MIN_INTERVAL")
+        if min_interval:
+            self.chatbox.min_interval = float(min_interval)

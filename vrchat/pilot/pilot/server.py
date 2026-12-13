@@ -3,6 +3,13 @@
 路由：
     GET  /health          健康 + 抓帧状态 + vision 状态
     GET  /capture         最新一帧（JPEG）
+    GET  /chat            读聊天输入框（OCR；默认主人那只，?source=ai 可切）
+    GET  /owner-chat      主人输入框的轮询状态（pid / 上次读到 / 已提交数）
+    POST /owner-chat      手动跑一轮 OCR → /submit（调试用）
+    GET  /chatbox         chatbox 队列状态 + 集群回复拉取状态
+    GET  /actions         ⟦vrc:…⟧ 动作执行器状态（队列 / 当前姿态 / 规则表）
+    POST /actions/run     {"action": "挥手", "degrees": 90} 手动执行一个动作
+    POST /chatbox         {"text": "...", "immediate": true, "notify": false, "typing_ms": 0}
     POST /osc             发一个 OSC 动作 {"addr": "...", "args": [...]}
     GET  /vision          当前 Perception
     POST /vision/step     手动推一次（调试用，body 为空即可）
@@ -12,6 +19,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import __version__, osc
@@ -25,6 +33,15 @@ class PilotServer(ThreadingHTTPServer):
         super().__init__(addr, handler)
         self.ctx = ctx
         self._vision_lock = threading.Lock()
+
+    def handle_error(self, request, client_address) -> None:
+        """客户端提前断开是常态（面板轮询、curl、浏览器关页），不该刷整段 traceback。"""
+        import sys
+
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (ConnectionResetError, ConnectionAbortedError, BrokenPipeError)):
+            return
+        super().handle_error(request, client_address)
 
     def run_vision(self) -> dict:
         """对最新帧跑一次感知（互斥，避免并发抢 cv2 对象）。"""
@@ -252,9 +269,14 @@ class Handler(BaseHTTPRequestHandler):
             return self._look_target(self._query_payload())
 
         if path == "/capture":
-            jpeg = self.ctx.frames.latest_jpeg()
+            query = self._query_payload()
+            owner = getattr(self.ctx, "owner_frames", None)
+            src = str(query.get("source") or "ai")
+            frames = owner if (src == "owner" and owner is not None) else self.ctx.frames
+            jpeg = frames.jpeg()
             if not jpeg:
-                self._json(503, {"ok": False, "error": "no_frame"})
+                self._json(503, {"ok": False, "error": "no_frame",
+                                 "source": src, "pid": frames.pid})
                 return
             self._binary(200, jpeg, "image/jpeg")
             return
@@ -262,13 +284,34 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/chat":
             from . import chat as chat_mod
 
-            frame, ts = self.ctx.frames.latest()
+            query = self._query_payload()
+            owner = getattr(self.ctx, "owner_frames", None)
+            wanted = str(query.get("source") or "")
+            if not wanted:
+                # 有主人那只就默认读它（文字识别走主人窗口，和截图不覆盖）
+                wanted = "owner" if owner is not None else "ai"
+            frames = owner if (wanted == "owner" and owner is not None) else self.ctx.frames
+            frame, ts = frames.latest()
             if frame is None:
-                self._json(503, {"ok": False, "error": "no_frame"})
+                self._json(503, {"ok": False, "error": "no_frame",
+                                 "source": wanted, "pid": frames.pid})
                 return
             result = chat_mod.read_chat(frame)
             result["ts"] = ts
+            result["source"] = wanted
+            result["pid"] = frames.pid
             self._json(200, {"ok": True, **result})
+            return
+
+        if path == "/owner-chat":
+            poller = getattr(self.ctx, "owner_chat", None)
+            if poller is None:
+                self._json(503, {
+                    "ok": False, "error": "owner_chat_disabled",
+                    "hint": "pilot.json 的 chat_input.enabled=true，或启动时加 --owner-chat",
+                })
+                return
+            self._json(200, {"ok": True, **poller.status()})
             return
 
         if path == "/pose":
@@ -285,6 +328,59 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(503, {"ok": False, "error": "controller_disabled"})
                 return
             self._json(200, {"ok": True, **sink.status()})
+            return
+
+        if path == "/chatbox":
+            sink = getattr(self.ctx, "chatbox", None)
+            if sink is None:
+                self._json(503, {"ok": False, "error": "chatbox_disabled",
+                                 "hint": "pilot.json 的 chatbox.enabled=true 且未被 --no-chatbox 关闭"})
+                return
+            puller = getattr(self.ctx, "replies", None)
+            self._json(200, {
+                "ok": True,
+                "chatbox": sink.status(),
+                "replies": puller.status() if puller is not None else {"enabled": False},
+            })
+            return
+
+        if path == "/avatar":
+            keeper = getattr(self.ctx, "avatar", None)
+            q = self._query_payload()
+            port = int(q.get("query_port") or 0) or (keeper.query_port if keeper else 0)
+            info = {"ok": True, "keeper": keeper.status() if keeper else None}
+            if port:
+                info["name"] = osc.read_node("/avatar/name", port=port)
+                info["eyeheight"] = osc.read_node("/avatar/eyeheight", port=port)
+            self._json(200, info)
+            return
+
+        if path == "/avatar/height":
+            # 只读：当前身高（写请用 POST）
+            keeper = getattr(self.ctx, "avatar", None)
+            port = int(self._query_payload().get("query_port") or 0) or (
+                keeper.query_port if keeper else 0)
+            current = osc.read_node("/avatar/eyeheight", port=port) if port else None
+            self._json(200, {"ok": True, "eyeheight": current, "query_port": port})
+            return
+
+        if path == "/invites":
+            poller = getattr(self.ctx, "invites", None)
+            if poller is None:
+                self._json(503, {"ok": False, "error": "invites_disabled",
+                                 "hint": "pilot.json 的 invites.enabled=true 且配好 "
+                                         "VRC_API_USER / VRC_API_PASS（+ TOTP）"})
+                return
+            self._json(200, {"ok": True, **poller.status()})
+            return
+
+        if path == "/actions":
+            runner = getattr(self.ctx, "actions", None)
+            if runner is None:
+                self._json(503, {"ok": False, "error": "actions_disabled",
+                                 "hint": "需要 glassvr.enabled=true 且 actions.enabled=true"})
+                return
+            self._json(200, {"ok": True, **runner.status()})
             return
 
         if path == "/vision":
@@ -320,6 +416,109 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, {"ok": True, "id": emote_id, "addr": cfg.address})
             except Exception as exc:  # noqa: BLE001
                 self._json(400, {"ok": False, "error": str(exc)})
+            return
+
+        if path == "/chatbox":
+            # 手动/外部触发的 chatbox 发送（宿主侧唯一出口）
+            sink = getattr(self.ctx, "chatbox", None)
+            if sink is None:
+                self._json(503, {"ok": False, "error": "chatbox_disabled"})
+                return
+            try:
+                payload = json.loads(body or b"{}")
+            except Exception as exc:  # noqa: BLE001
+                self._json(400, {"ok": False, "error": f"bad_json: {exc}"})
+                return
+            text = str(payload.get("text") or "")
+            if not text.strip():
+                self._json(400, {"ok": False, "error": "text_required"})
+                return
+            typing = payload.get("typing")
+            typing_ms = payload.get("typing_ms")
+            result = sink.send(
+                text,
+                immediate=bool(payload.get("immediate", True)),
+                notify=None if payload.get("notify") is None else bool(payload.get("notify")),
+                typing=None if typing is None else bool(typing),
+                typing_ms=None if typing_ms is None else int(typing_ms),
+                source=str(payload.get("source") or "http"),
+            )
+            self._json(200 if result.get("ok") else 429, result)
+            return
+
+        if path == "/owner-chat":
+            # 手动跑一轮 OCR（调试：不等到轮询周期）
+            poller = getattr(self.ctx, "owner_chat", None)
+            if poller is None:
+                self._json(503, {"ok": False, "error": "owner_chat_disabled"})
+                return
+            outcome = poller.poll_once()
+            self._json(200, {"ok": True, "result": outcome, "status": poller.status()})
+            return
+
+        if path == "/avatar/height":
+            # 手动设身高 {"m": 1.68}：会写 /avatar/eyeheight 并回读
+            try:
+                payload = json.loads(body or b"{}")
+                meters = float(payload.get("m"))
+            except Exception as exc:  # noqa: BLE001
+                self._json(400, {"ok": False, "error": f"bad_height: {exc}"})
+                return
+            if not (0.2 <= meters <= 5.0):
+                self._json(400, {"ok": False, "error": "out_of_range(0.2..5.0)"})
+                return
+            osc.send("/avatar/eyeheight", meters,
+                     host=self.ctx.cfg.osc.host, port=self.ctx.cfg.osc.port)
+            time.sleep(0.3)
+            keeper = getattr(self.ctx, "avatar", None)
+            port = keeper.query_port if keeper else 0
+            current = osc.read_node("/avatar/eyeheight", port=port) if port else None
+            self._json(200, {"ok": True, "target": meters, "eyeheight": current,
+                             "query_port": port})
+            return
+
+        if path == "/invites/login":
+            # 用验证器 App 里的 30 秒动态码完成 2FA（拿到长期 session 后就不用再给）
+            poller = getattr(self.ctx, "invites", None)
+            if poller is None:
+                self._json(503, {"ok": False, "error": "invites_disabled"})
+                return
+            try:
+                payload = json.loads(body or b"{}")
+            except Exception:
+                payload = {}
+            ok = poller.submit_code(str(payload.get("code") or ""))
+            self._json(200 if ok else 400,
+                       {"ok": ok, "error": "" if ok else poller.last_error,
+                        "status": poller.status()})
+            return
+
+        if path == "/invites/poll":
+            # 手动跑一轮通知（调试：不等到 interval）
+            poller = getattr(self.ctx, "invites", None)
+            if poller is None:
+                self._json(503, {"ok": False, "error": "invites_disabled"})
+                return
+            accepted = poller.poll_once()
+            self._json(200, {"ok": True, "accepted": accepted, "status": poller.status()})
+            return
+
+        if path == "/actions/run":
+            # 手动执行一个动作（调试：不经过 AI 回复）
+            runner = getattr(self.ctx, "actions", None)
+            if runner is None:
+                self._json(503, {"ok": False, "error": "actions_disabled"})
+                return
+            try:
+                payload = json.loads(body or b"{}")
+            except Exception:
+                payload = {}
+            action = str(payload.get("action") or "").strip()
+            if not action:
+                self._json(400, {"ok": False, "error": "action_required"})
+                return
+            result = runner.run_now(action, float(payload.get("degrees") or 0.0))
+            self._json(200 if result.get("ok") else 400, result)
             return
 
         if path == "/look/measure":
@@ -413,6 +612,19 @@ class Handler(BaseHTTPRequestHandler):
                 st = sink.press(str(payload.get("hand") or "right"),
                                 str(payload.get("button") or "trigger_btn"),
                                 float(payload.get("seconds") or 0.15))
+                self._json(200, {"ok": True, **st})
+            except Exception as exc:  # noqa: BLE001
+                self._json(400, {"ok": False, "error": str(exc)})
+            return
+
+        if path == "/pose/trackers_enabled":
+            sink = getattr(self.ctx, "poses", None)
+            if sink is None:
+                self._json(503, {"ok": False, "error": "pose_sink_disabled"})
+                return
+            try:
+                payload = json.loads(body or b"{}")
+                st = sink.set_trackers_enabled(bool(payload.get("enabled", True)))
                 self._json(200, {"ok": True, **st})
             except Exception as exc:  # noqa: BLE001
                 self._json(400, {"ok": False, "error": str(exc)})

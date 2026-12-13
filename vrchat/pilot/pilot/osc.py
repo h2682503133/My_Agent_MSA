@@ -72,6 +72,38 @@ def discover_query_port(pid: int, timeout: float = 0.4) -> int:
     return 0
 
 
+def oscquery_ok(port: int, host: str = "127.0.0.1", timeout: float = 1.5) -> bool:
+    """这个端口是不是 OSCQuery（HTTP 200 且返回的是节点树）。
+
+    不能用 read_node("/") 判断：根节点**没有 VALUE 字段**，永远返回 None。
+    """
+    url = f"http://{host}:{port}/"
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(url, timeout=timeout) as resp:
+            if resp.status != 200:
+                return False
+            head = resp.read(400).decode("utf-8", "replace")
+        return "FULL_PATH" in head or "CONTENTS" in head or "DESCRIPTION" in head
+    except Exception:
+        return False
+
+
+def read_node(path: str, host: str = "127.0.0.1", port: int = 63931,
+              timeout: float = 2.0):
+    """读一个 OSCQuery 节点的 VALUE（任意节点，不只是 avatar 参数）。"""
+    path = path if path.startswith("/") else "/" + path
+    url = f"http://{host}:{port}{path}"
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(url, timeout=timeout) as resp:
+            data = json.load(resp)
+        value = data.get("VALUE")
+        return value[0] if isinstance(value, list) and value else None
+    except Exception:
+        return None
+
+
 def read_param(name: str, host: str = "127.0.0.1", port: int = 63931,
                timeout: float = 2.0) -> float | None:
     """从 VRChat 的 OSCQuery 读一个 avatar 参数（例如 AngularY）。"""

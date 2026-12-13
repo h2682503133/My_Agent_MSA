@@ -31,6 +31,13 @@ class Context:
     motion_state: dict = field(default_factory=dict)
     poses: object | None = None
     controllers: object | None = None
+    chatbox: object | None = None
+    replies: object | None = None
+    owner_frames: object | None = None
+    owner_chat: object | None = None
+    actions: object | None = None
+    invites: object | None = None
+    avatar: object | None = None
 
     def start_motion(self, path: str, fps: float, loop: bool, root_offset) -> dict:
         """启动一段骨骼动画播放（后台线程，HTTP 立即返回）。"""
@@ -124,6 +131,80 @@ def _print_loop(ctx: Context, seconds: float, interval: float) -> None:
         time.sleep(interval)
 
 
+def _log(message: str) -> None:
+    print(f"[{time.strftime('%H:%M:%S')}] {message}", flush=True)
+
+
+def _build_chatbox(cfg, config_path: str, log, actions=None):
+    """宿主侧 chatbox 出口 + 集群回复拉取。返回 (chatbox, puller)。"""
+    from pilot.chatbox import ChatboxSink
+    from pilot.replies import RepliesPuller
+
+    c = cfg.chatbox
+    sink = ChatboxSink(
+        host=cfg.osc.host, port=cfg.osc.port,
+        max_chars=c.max_chars, min_interval=c.min_interval, merge_lines=c.merge_lines,
+        typing=c.typing, typing_max_ms=c.typing_max_ms, notify=c.notify, queue_max=c.queue_max,
+    )
+    sink.start()
+    log(f"chatbox → {cfg.osc.host}:{cfg.osc.port}（{c.max_chars} 字/条，"
+        f"间隔 {c.min_interval}s）")
+
+    if not c.pull_enabled:
+        return sink, None
+
+    cursor_path = c.cursor_path
+    if not cursor_path:
+        from pathlib import Path as _Path
+
+        cursor_path = str(_Path(config_path).parent / ".pilot-chatbox-cursor.json")
+
+    puller = RepliesPuller(
+        base=cfg.channel.base, sink=sink, path=c.replies_path, interval=c.poll_interval,
+        types=c.types, strip_blocks=c.strip_blocks, send_backlog=c.send_backlog,
+        cursor_path=cursor_path, timeout=c.timeout, max_batch=c.max_batch,
+        on_segments=actions.submit if actions is not None else None,
+        log=log,
+    )
+    puller.start()
+    log(f"拉取 {cfg.channel.base}{c.replies_path}（每 {c.poll_interval}s，"
+        f"游标 {puller.cursor}）")
+    return sink, puller
+
+
+def _build_owner_chat(cfg, log):
+    """主人那只实例（无 OSC）的输入框 OCR → /submit。返回 (frames, poller)。"""
+    from pilot import win32
+    from pilot.owner_chat import OwnerChatPoller
+
+    def _resolve() -> int:
+        return win32.resolve_owner_pid(cfg.chat_input.pid, cfg.osc.port, cfg.osc.owner_port)[0]
+
+    pid, reason = win32.resolve_owner_pid(cfg.chat_input.pid, cfg.osc.port, cfg.osc.owner_port)
+    frames = FrameSource(cfg, pid=pid, allow_resize=False, auto_detect=False,
+                         pid_resolver=_resolve, name="owner")
+    frames.start()
+    poller = OwnerChatPoller(
+        frames=frames, base=cfg.channel.base,
+        submit_path=cfg.chat_input.submit_path,
+        interval=cfg.chat_input.poll_interval,
+        stable_seconds=cfg.chat_input.stable_seconds,
+        min_chars=cfg.chat_input.min_chars,
+        dedupe_history=cfg.chat_input.dedupe_history,
+        submit_enabled=cfg.chat_input.submit_enabled,
+        timeout=cfg.chat_input.timeout,
+        bind_reason=reason,
+        log=log,
+    )
+    poller.start()
+    if pid:
+        log(f"主人输入框：pid={pid}（{reason}），每 {cfg.chat_input.poll_interval}s OCR，"
+            f"停顿 {cfg.chat_input.stable_seconds}s 提交")
+    else:
+        log(f"主人输入框：暂未绑定（{reason}），每 3s 重试；主人那只起来后会自动接上")
+    return frames, poller
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="vrc-pilot（Windows 执行端）")
     parser.add_argument("--config", default="pilot.json")
@@ -131,6 +212,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--port", type=int, default=None, help="HTTP 端口，默认 5401")
     parser.add_argument("--pid", type=int, default=None, help="VRChat 进程号（0=按 OSC 端口自动识别）")
     parser.add_argument("--no-push", action="store_true", help="不向渠道服务推帧")
+    parser.add_argument("--no-chatbox", action="store_true",
+                        help="不启动 chatbox 出口与回复拉取（离线调试用）")
+    parser.add_argument("--owner-chat", action="store_true",
+                        help="启动主人输入框 OCR → /submit（另一只无 OSC 的实例）")
     parser.add_argument("--print-perception", action="store_true", help="只打印感知指标，不起 HTTP")
     parser.add_argument("--duration", type=float, default=10.0, help="--print-perception 的时长（秒）")
     parser.add_argument("--restore-window", action="store_true", help="按状态文件还原窗口尺寸后退出")
@@ -150,6 +235,8 @@ def main(argv: list[str] | None = None) -> int:
         cfg.capture.pid = args.pid
     if args.no_push:
         cfg.channel.push_enabled = False
+    if args.owner_chat:
+        cfg.chat_input.enabled = True
 
     # 状态文件：记录被自动改尺寸前的原始大小
     if not cfg.capture.resize_state:
@@ -221,8 +308,99 @@ def main(argv: list[str] | None = None) -> int:
                                      controller_type=getattr(cfg.glassvr, 'controller_type', 'touch'))
         controllers.start()
 
-    frames = FrameSource(cfg)
-    ctx = Context(cfg=cfg, frames=frames, aggregator=aggregator, vision_error=vision_error, poses=poses, controllers=controllers)
+    # 动作执行器（⟦vrc:…⟧ → PoseSink / GlassVR）
+    actions = None
+    if cfg.actions.enabled and poses is not None:
+        from pilot.actions import ActionRunner
+
+        actions = ActionRunner(poses=poses, controllers=controllers,
+                               head_seconds=cfg.actions.head_seconds,
+                               default_posture=cfg.actions.default_posture,
+                               scale=cfg.actions.scale,
+                               on_log=_log)
+        actions.start()
+        # 启动就把默认姿态摆上（PoseSink 默认只喂 3 个 tracker，胸/膝/肘会缺数据 → 姿态歪）
+        boot = actions.apply_posture(cfg.actions.default_posture)
+        if boot.get("ok"):
+            _log(f"动作执行器：就绪（{len(actions.states)} 个姿态，"
+                 f"{len(actions.status()['motion_rules'])} 个动作文件）"
+                 f"，已摆好默认姿态 {cfg.actions.default_posture}")
+        else:
+            _log(f"动作执行器：就绪，但默认姿态 '{cfg.actions.default_posture}' 摆不上（{boot.get('error')}）")
+    elif cfg.actions.enabled:
+        _log("动作执行器：未启动（PoseSink 关闭，见 glassvr.enabled）")
+
+    # chatbox 出口（宿主侧唯一 OSC 发送方）+ 集群回复拉取
+    chatbox = None
+    puller = None
+    if cfg.chatbox.enabled and not args.no_chatbox and not args.print_perception:
+        try:
+            chatbox, puller = _build_chatbox(cfg, args.config, _log, actions)
+        except Exception as exc:  # noqa: BLE001 —— chatbox 挂了不该拖垮抓帧/OSC
+            print(f"chatbox 启动失败（其余功能照常）: {exc}", flush=True)
+
+    # 主人输入框（另一只实例，无 OSC）→ /submit
+    owner_frames = None
+    owner_poller = None
+    if cfg.chat_input.enabled and not args.print_perception:
+        try:
+            owner_frames, owner_poller = _build_owner_chat(cfg, _log)
+        except Exception as exc:  # noqa: BLE001 —— 主人那路挂了不该拖垮 AI 那路
+            print(f"主人输入框启动失败（其余功能照常）: {exc}", flush=True)
+
+    # 窗口丢了就按 OSC 端口重新认一次 AI 那只（VRChat 重启后 pid 会变）
+    # 身高保持（VRChat 每次启动会回到模型原生高度；AI 侧自动启动 VR 没人能拉滑杆）
+    avatar = None
+    if cfg.avatar.height > 0 and not args.print_perception:
+        try:
+            from pilot.avatar import AvatarHeightKeeper
+
+            avatar = AvatarHeightKeeper(target=cfg.avatar.height,
+                                        osc_host=cfg.osc.host, osc_port=cfg.osc.port,
+                                        interval=cfg.avatar.interval,
+                                        tolerance=cfg.avatar.tolerance,
+                                        on_log=_log)
+            avatar.start()
+            _log(f"身高保持：目标 {cfg.avatar.height:.2f}m，每 {cfg.avatar.interval}s 校验一次")
+        except Exception as exc:  # noqa: BLE001
+            print(f"身高保持启动失败（其余功能照常）: {exc}", flush=True)
+
+    # 邀请自动同意（VR 里不方便开菜单）
+    invites = None
+    if cfg.invites.enabled and not args.print_perception:
+        try:
+            from pilot.vrcapi import InvitePoller, Transport, load_credentials
+
+            creds = load_credentials(cfg.invites.secret_path or ".vrc_secret.json")
+            if not creds:
+                _log("邀请同意：未启用（缺少 VRC_API_USER / VRC_API_PASS，"
+                     "或 .vrc_secret.json 不存在）")
+            else:
+                kinds = ("invite", "requestInvite")
+                if cfg.invites.accept_friend_request:
+                    kinds = kinds + ("friendRequest",)
+                invites = InvitePoller(accept_kinds=kinds, interval=cfg.invites.interval,
+                                       transport=Transport(
+                                           cookie_path=cfg.invites.session_path or
+                                           ".vrc_session.json"),
+                                       on_log=_log)
+                if invites.start(creds):
+                    _log(f"邀请同意：已登录 {invites.user.get('displayName', '?')}，"
+                         f"每 {cfg.invites.interval}s 轮询，同意 {', '.join(kinds)}")
+                elif invites.last_error == "need_2fa_code":
+                    _log("邀请同意：需要 2FA 动态码 —— POST /invites/login "
+                         '{"code":"123456"} 用验证器里的 6 位码登录一次（之后 session 会缓存）')
+                else:
+                    _log(f"邀请同意：登录失败（{invites.last_error}）")
+                    invites = None
+        except Exception as exc:  # noqa: BLE001
+            print(f"邀请同意启动失败（其余功能照常）: {exc}", flush=True)
+
+    frames = FrameSource(cfg, pid_resolver=lambda: win32.find_osc_owner_pid(cfg.osc.port))
+    ctx = Context(cfg=cfg, frames=frames, aggregator=aggregator, vision_error=vision_error,
+                  poses=poses, controllers=controllers, chatbox=chatbox, replies=puller,
+                  owner_frames=owner_frames, owner_chat=owner_poller, actions=actions,
+                  invites=invites, avatar=avatar)
     frames.start()
 
     try:
@@ -248,6 +426,20 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     finally:
         frames.stop()
+        if owner_poller is not None:
+            owner_poller.stop()
+        if owner_frames is not None:
+            owner_frames.stop()
+        if actions is not None:
+            actions.stop()
+        if invites is not None:
+            invites.stop()
+        if avatar is not None:
+            avatar.stop()
+        if puller is not None:
+            puller.stop()
+        if chatbox is not None:
+            chatbox.stop()
         if poses is not None:
             poses.stop()
         if controllers is not None:

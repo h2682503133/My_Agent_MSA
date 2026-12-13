@@ -24,12 +24,16 @@
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
             <TextBlock Grid.Column="0" Text="pilot 目录" VerticalAlignment="Center" Margin="0,0,8,0"/>
             <TextBox Grid.Column="1" x:Name="TxtPilotDir" VerticalAlignment="Center"/>
             <Button Grid.Column="2" Content="浏览" Margin="8,0,0,0" Padding="14,4" Click="OnBrowse"/>
             <Button Grid.Column="3" x:Name="BtnStartStop" Content="启动" Margin="8,0,0,0"
                     Padding="20,4" Click="OnStartStop"/>
+            <Button Grid.Column="4" x:Name="BtnAiVr" Content="启动 AI VR + 校准" Margin="8,0,0,0"
+                    Padding="14,4" Click="OnStartAiVr"
+                    ToolTip="起 VRChat(VR) → 等 OSC 9010 → 确保 pilot → 执行 FBT 校准"/>
         </Grid>
 
         <!-- 状态与日志 -->

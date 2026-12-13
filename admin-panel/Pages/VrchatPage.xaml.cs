@@ -73,6 +73,49 @@ namespace MyAgentAdminPanel.Pages
             StartPilot();
         }
 
+        /// <summary>
+        /// 启动 AI 侧 VR：调用 vrchat\pilot\start_ai_vr.bat
+        /// （bat 负责：起 VRChat --vr --osc=9010 → 等 9010 → 确保 pilot → FBT 校准）
+        /// </summary>
+        private void OnStartAiVr(object sender, RoutedEventArgs e)
+        {
+            _pilotDir = TxtPilotDir.Text.Trim();
+            var bat = Path.Combine(_pilotDir, "start_ai_vr.bat");
+            if (!File.Exists(bat))
+            {
+                Log("找不到 start_ai_vr.bat：" + bat);
+                return;
+            }
+            try
+            {
+                var psi = new ProcessStartInfo
+                {
+                    FileName = "cmd.exe",
+                    Arguments = "/c \"" + bat + "\"",
+                    WorkingDirectory = _pilotDir,
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    CreateNoWindow = true,
+                    StandardOutputEncoding = Encoding.UTF8,
+                    StandardErrorEncoding = Encoding.UTF8,
+                };
+                var proc = new Process { StartInfo = psi, EnableRaisingEvents = true };
+                proc.OutputDataReceived += (_, ev) => { if (ev.Data != null) Log("[ai-vr] " + ev.Data); };
+                proc.ErrorDataReceived += (_, ev) => { if (ev.Data != null) Log("[ai-vr:err] " + ev.Data); };
+                proc.Exited += (_, _) => Dispatcher.Invoke(() =>
+                    Log("[ai-vr] 流程结束（code=" + TryExitCode(proc) + "）"));
+                proc.Start();
+                proc.BeginOutputReadLine();
+                proc.BeginErrorReadLine();
+                Log("[ai-vr] 已启动：起 VR → 等 OSC → FBT 校准");
+            }
+            catch (Exception ex)
+            {
+                Log("[ai-vr] 启动失败：" + ex.Message);
+            }
+        }
+
         private void StartPilot()
         {
             _pilotDir = TxtPilotDir.Text.Trim();

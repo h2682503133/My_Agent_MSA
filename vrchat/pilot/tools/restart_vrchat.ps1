@@ -1,4 +1,4 @@
-# 重启 VRChat 并确保 OSC 端口被正确绑定。
+﻿# 重启 VRChat 并确保 OSC 端口被正确绑定。
 #
 # 背景：强杀 VRChat 后，UDP 9000 会被"僵尸"占用约 30-60 秒；
 #       这期间启动的新实例会报 "Could not Start OSC: Address already in use"，
@@ -11,6 +11,7 @@
 param(
     [switch]$Vr,                       # 加 --vr 以 VR 模式启动
     [switch]$NoVr,                     # 加 --no-vr 以桌面模式启动
+    [switch]$OnlyAi,                   # 只重启持有 OSC 9000 的那只（不动主人实例）
     [string]$Launch = 'D:\DuanKou\Game\SteamLibrary\steamapps\common\VRChat\launch.exe',
     [int]$PortFreeTimeoutSec = 150,
     [int]$BootWaitSec = 55
@@ -25,6 +26,16 @@ function Get-PortOwner([int]$port) {
 
 Write-Host "== 1/4 关闭现有 VRChat =="
 $procs = Get-Process VRChat -ErrorAction SilentlyContinue
+if ($OnlyAi) {
+    $aiOwner = Get-PortOwner 9000
+    if ($aiOwner) {
+        $procs = Get-Process -Id $aiOwner -ErrorAction SilentlyContinue
+        Write-Host "  -OnlyAi：只关持有 OSC 9000 的那只 pid=$aiOwner，主人实例保持不动"
+    } else {
+        Write-Host "  -OnlyAi：9000 没有持有者，当作 AI 没在跑"
+        $procs = $null
+    }
+}
 if ($procs) {
     foreach ($p in $procs) {
         Write-Host "  请求关闭 pid=$($p.Id)"

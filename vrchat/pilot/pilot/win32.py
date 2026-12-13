@@ -175,9 +175,82 @@ def _window_title(hwnd: int) -> str:
     return buf.value
 
 
+# ── 进程名（判断"这是不是 VRChat"的权威依据）──────────────────
+# 不能用窗口标题：浏览器标签里出现 "vrchat" 就会被误判（实测踩过：
+# Edge 标题「限制查看 vrchat 文件夹内容 — DeepSeek Harness」被当成了 VRChat）。
+
+TH32CS_SNAPPROCESS = 0x00000002
+
+# process_exe_names 的缓存：(采样时刻, {pid: exe})
+_EXE_CACHE: tuple[float, dict[int, str]] = (0.0, {})
+
+
+class PROCESSENTRY32W(ctypes.Structure):
+    _fields_ = [
+        ("dwSize", wt.DWORD),
+        ("cntUsage", wt.DWORD),
+        ("th32ProcessID", wt.DWORD),
+        ("th32DefaultHeapID", ctypes.c_void_p),
+        ("th32ModuleID", wt.DWORD),
+        ("cntThreads", wt.DWORD),
+        ("th32ParentProcessID", wt.DWORD),
+        ("pcPriClassBase", wt.LONG),
+        ("dwFlags", wt.DWORD),
+        ("szExeFile", wt.WCHAR * 260),
+    ]
+
+
+def process_exe_names(ttl: float = 2.0) -> dict[int, str]:
+    """pid → 可执行文件名（小写）。枚举失败返回空 dict。
+
+    带 2 秒缓存：抓帧循环每帧都要判一次"这是不是 VRChat"，
+    每次都拍进程快照太贵（原来按标题判就是因为这个便宜）。
+    """
+    global _EXE_CACHE
+    import time as _time
+
+    now = _time.monotonic()
+    cached_at, cached = _EXE_CACHE
+    if cached and (now - cached_at) < ttl:
+        return cached
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    result: dict[int, str] = {}
+    snap = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+    if snap in (0, None) or snap == ctypes.c_void_p(-1).value:
+        return result
+    try:
+        entry = PROCESSENTRY32W()
+        entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+        ok = kernel32.Process32FirstW(snap, ctypes.byref(entry))
+        while ok:
+            result[int(entry.th32ProcessID)] = entry.szExeFile.lower()
+            ok = kernel32.Process32NextW(snap, ctypes.byref(entry))
+    except Exception:
+        pass
+    finally:
+        kernel32.CloseHandle(snap)
+
+    if result:
+        _EXE_CACHE = (now, result)
+    return result
+
+
+def is_vrchat_exe(name: str) -> bool:
+    return (name or "").lower() in ("vrchat.exe",)
+
+
 def list_vrchat_windows() -> list[WindowInfo]:
-    """枚举所有带窗口的 VRChat 进程。"""
+    """枚举所有 VRChat 进程的可见主窗口。
+
+    判定依据是**进程可执行名** `VRChat.exe`，不是窗口标题 —— 标题里带 "vrc"
+    的浏览器/终端会被误判（实测 Edge 就中招过）。进程表拿不到时才退回标题匹配。
+    """
     result: list[WindowInfo] = []
+    exe_names = process_exe_names()
+    if not exe_names:
+        # 极端情况（进程快照被拒）：退回标题匹配，但只在确实拿不到进程表时
+        exe_names = {}
 
     WNDENUMPROC = ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
 
@@ -188,20 +261,26 @@ def list_vrchat_windows() -> list[WindowInfo]:
         user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
         if not pid.value:
             return True
-        title = _window_title(hwnd)
-        if "vrc" not in title.lower():
-            return True
+        exe = exe_names.get(int(pid.value))
+        if exe_names:
+            if not is_vrchat_exe(exe):
+                return True
+        else:
+            if "vrc" not in _window_title(hwnd).lower():
+                return True
         rc = wt.RECT()
         if not user32.GetClientRect(hwnd, ctypes.byref(rc)):
             return True
         w, h = rc.right - rc.left, rc.bottom - rc.top
         if w <= 0 or h <= 0:
             return True
-        result.append(WindowInfo(pid=int(pid.value), hwnd=int(hwnd), width=w, height=h, title=title))
+        result.append(WindowInfo(pid=int(pid.value), hwnd=int(hwnd), width=w, height=h,
+                                 title=_window_title(hwnd)))
         return True
 
     user32.EnumWindows(WNDENUMPROC(_cb), 0)
     return result
+
 
 
 def pick_window(pid: int) -> WindowInfo | None:
@@ -215,6 +294,53 @@ def pick_window(pid: int) -> WindowInfo | None:
                 return w
         return None
     return windows[0]
+
+
+def list_vrchat_pids() -> list[int]:
+    """所有「有窗口的」VRChat 进程 pid（去重，按枚举顺序）。"""
+    pids: list[int] = []
+    for w in list_vrchat_windows():
+        if w.pid not in pids:
+            pids.append(w.pid)
+    return pids
+
+
+def resolve_owner_pid(explicit: int = 0, ai_port: int = 9000,
+                      owner_port: int = 0) -> tuple[int, str]:
+    """认「主人那只」VRChat。
+
+    两种认法，优先用精确的：
+
+    1. **双端口（推荐）**：AI 实例用 `--osc=9010:127.0.0.1:9011` 单独占 9010，
+       主人用默认 9000。此时 `owner_port=9000` 直接反查到主人，
+       **启动顺序随便**，也不用排除法。
+    2. **排除法**：主人那只没有 OSC（9000 被 AI 抢走）时，
+       只能「所有 VRChat 的 pid − AI 的 pid」。
+
+    返回 (pid, reason)，pid=0 表示认不出来。**永远不猜**：候选多于 1 个就返回 0。
+    """
+    if explicit:
+        return int(explicit), "explicit"
+
+    pids = list_vrchat_pids()
+
+    if owner_port:
+        owner = find_osc_owner_pid(owner_port)
+        if owner and owner in pids:
+            return owner, f"osc_port:{owner_port}"
+
+    # 只有一只时直接判定，不必去查端口（netstat 是子进程，别每秒跑）
+    if len(pids) < 2:
+        return 0, f"owner_not_running(只有 {len(pids)} 只 VRChat 窗口: {pids})"
+    ai_pid = find_osc_owner_pid(ai_port)
+    others = [p for p in pids if p != ai_pid]
+    if not ai_pid:
+        return 0, f"no_ai_pid(port={ai_port} 无持有者, vrchat_pids={pids})"
+    if len(others) == 1:
+        return others[0], "exclude_ai"
+    if not others:
+        return 0, "owner_not_running(只有 AI 一只)"
+    return 0, "ambiguous(" + ",".join(str(p) for p in others) + ")"
 
 
 def resize_client(hwnd: int, width: int, height: int) -> bool:

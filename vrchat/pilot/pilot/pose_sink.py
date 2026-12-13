@@ -82,6 +82,9 @@ class PoseSink:
         self._thread: threading.Thread | None = None
         self._sent = 0
         self.jitter_scale = 1.0
+        # 只发 HMD、不发 tracker：用于验证"VRChat 是否优先用 SteamVR tracker、
+        # 把 OSC tracker 晾在一边"。关掉之后 VRChat 应该改吃 OSC tracker。
+        self.trackers_enabled = True
 
     # ── 生命周期 ────────────────────────────────────────────
     def start(self) -> None:
@@ -128,6 +131,10 @@ class PoseSink:
         self.jitter_scale = max(0.0, min(1.0, float(scale)))
         return self.status()
 
+    def set_trackers_enabled(self, enabled: bool) -> dict:
+        self.trackers_enabled = bool(enabled)
+        return self.status()
+
     def status(self) -> dict:
         return {
             "hmd": {
@@ -140,6 +147,7 @@ class PoseSink:
             "tracker_rot": {str(k): list(v) for k, v in self.trackers.rotations.items()},
             "rate_hz": self.rate_hz,
             "jitter_scale": self.jitter_scale,
+            "trackers_enabled": self.trackers_enabled,
             "sent": self._sent,
             "running": bool(self._thread and self._thread.is_alive()),
         }
@@ -165,6 +173,8 @@ class PoseSink:
             self._sent += 1
 
             for i, port in enumerate(self.tracker_ports):
+                if not self.trackers_enabled:
+                    break
                 pos = self.trackers.positions.get(i)
                 if pos is None:
                     continue

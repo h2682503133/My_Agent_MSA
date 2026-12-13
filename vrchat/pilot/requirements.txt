@@ -1,2 +1,5 @@
 opencv-python-headless>=4.8
 numpy>=1.24
+# Windows.Media.Ocr 封装用（pilot/ocr.py → pilot/chat.py → GET /chat）。
+# 不装它的时候 pilot 仍能启动，只有 /chat 会报 ImportError。
+winsdk>=1.0.0b10

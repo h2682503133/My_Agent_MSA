@@ -1,0 +1,32 @@
+{
+  "_comment": "VRChat 菜单（UI）瞄准姿态 —— 实测能看见控制器激光的构型。2026-12-13 05:5x 定稿。",
+  "_why": "VR 菜单只能用手柄激光点；鼠标在 VR 镜像窗无效。这组值让 GlassVR 的虚拟 Knuckles 真正射出可见激光。",
+  "_notes": {
+    "distance": "手必须靠近菜单（约 0.4~0.5m 以内）。站远时激光不出现/不交互，这是关键，不是角度问题。",
+    "laser_color": "激光是青绿色，BGR≈(186,242,39)；1123x649 截图缩图后会糊掉，检测要放宽或看高分辨率截图。",
+    "roll": "roll=+90 是右手掌心朝下；roll 绕射线自身轴，不改变落点，但影响 VRChat 的 aim pose 推导。",
+    "menu": "主菜单用 OSC /input/QuickMenuToggleRight 开关；底部按钮行 家/回出生点/校准/安全，Quick Menu 图标行在它下面一排。",
+    "verified": "此姿态下激光落在底部按钮行附近；TrackingType 仍为 3 说明尚未点中「校准 FBT」。"
+  },
+  "hmd": {
+    "pos": [0.0, 1.6, 0.0],
+    "yaw": 0.0,
+    "pitch": -23.0,
+    "roll": 0.0
+  },
+  "controllers": {
+    "right": {
+      "pos": [0.07, 1.28, -0.38],
+      "yaw": 144.3,
+      "pitch": -12.3,
+      "roll": 90.0
+    },
+    "left": {
+      "pos": [-0.25, 1.0, 0.0],
+      "yaw": 0.0,
+      "pitch": -70.0,
+      "roll": -90.0
+    }
+  },
+  "jitter_scale": 0.0
+}
