@@ -170,7 +170,7 @@ def _quote_id(elem) -> str:
     return str(getattr(elem, "id", "") or "")
 
 
-def _quote_preview(elem, limit: int = 120) -> str:
+def _quote_preview(elem, limit: int | None = None) -> str:
     """把引用里的原文压成一行：只留文字，图片/文件/表情全部丢掉。"""
     parts: list[str] = []
 
@@ -188,7 +188,8 @@ def _quote_preview(elem, limit: int = 120) -> str:
             parts.append(text)
 
     walk(elem)
-    return re.sub(r"\s+", " ", "".join(parts)).strip()[:limit]
+    text = re.sub(r"\s+", " ", "".join(parts)).strip()
+    return text[:limit] if limit else text
 
 
 def _render_element(elem) -> str:
