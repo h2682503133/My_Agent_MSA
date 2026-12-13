@@ -101,6 +101,7 @@ class ModelProxyService(model_proxy_pb2_grpc.ModelProxyServicer):
             # 成功日志：完整原始结构体（无截断、无重排）
             log_msg = (
                 f"ChatCompletion model={result.get('model', 'unknown')} "
+                f"tools={result.get('tools_requested', 0)} tool_calls={result.get('tool_calls', 0)} "
                 f"{usage_log_fields(result)}\n"
                 f"  INPUT (raw):\n{json.dumps(messages, indent=2, ensure_ascii=False)}\n"
                 f"  OUTPUT (raw):\n{json.dumps(result, indent=2, ensure_ascii=False)}"

@@ -618,6 +618,7 @@ class ProviderClient:
                 body.pop("tool_choice", None)
 
         had_tools = bool(body.get("tools"))
+        tools_requested = len(body.get("tools") or [])
         try:
             response = self._request(method, api_url, headers, body)
         except Exception as exc:  # noqa: BLE001
@@ -632,6 +633,12 @@ class ProviderClient:
         data = response.json()
 
         text, finish_reason, tool_text = self._parse_openai_compatible(data)
+        try:
+            _ch = (data.get("choices") or [{}])[0]
+            _msg = _ch.get("message") or {}
+            tool_calls_count = len(_msg.get("tool_calls") or [])
+        except Exception:  # noqa: BLE001
+            tool_calls_count = 0
 
         # content 为空且没有工具调用时，原样重发一次。
         # content_filter 是安全拦截，重发大概率仍被拦截，直接返回提示。
@@ -668,6 +675,8 @@ class ProviderClient:
 
             "provider": profile.get("provider", "openai_compatible"),
             "model": model,
+            "tools_requested": tools_requested,
+            "tool_calls": tool_calls_count,
             "error": "",
         }
 
