@@ -157,14 +157,14 @@ def _native_tools_json() -> str:
                 "type": "function",
                 "function": {
                     "name": name,
-                    "description": str(tool.get("desc") or "").strip()[:60],
+                    "description": str(tool.get("desc") or "").strip()[:140],
                     "parameters": {
                         "type": "object",
                         "properties": {
                             "arg": {
                                 "type": "string",
                                 "description": (str(tool.get("args") or "").strip()
-                                                + "（多个参数用 | 分隔）")[:50],
+                                                + "（多个参数用 | 分隔）")[:80],
                             },
                         },
                         "required": [],

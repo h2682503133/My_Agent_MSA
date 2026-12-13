@@ -969,17 +969,16 @@ def build_tool_injection(
     if options.get("enabled", True) is False:
         return ""
 
+    if native_tools:
+        # 原生工具模式：工具名/描述/参数都在 tools 数组里，提示词不再重复罗列目录，
+        # 只保留一句说明 + TOOL.md 里自定义的正文（如果有）。
+        return (NATIVE_TOOL_NOTE + ("\n\n" + body if body else "")).strip()
+
     if not catalog:
         debug_log("[tool] 全局 TOOL.json 缺失或为空，仅注入 TOOL.md 正文")
         return body
 
-    if native_tools:
-        # 原生 function calling：提示词里不能再教模型输出「工具调用:」文本行，
-        # 否则模型会按文本协议回答（实测 doubao 等会照做）。
-        options = _exclude_catalog_section(options, "调用格式")
     text = render_tool_catalog(catalog, options, allowed_levels)
-    if native_tools:
-        text = NATIVE_TOOL_NOTE + ("\n\n" + text if text else "")
     if body:
         if str(options.get("body_position") or "after").strip().lower() == "before":
             text = f"{body}\n\n{text}" if text else body
