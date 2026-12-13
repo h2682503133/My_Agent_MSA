@@ -636,9 +636,14 @@ class ProviderClient:
         try:
             _ch = (data.get("choices") or [{}])[0]
             _msg = _ch.get("message") or {}
-            tool_calls_count = len(_msg.get("tool_calls") or [])
+            _tool_calls = _msg.get("tool_calls") or []
+            tool_calls_count = len(_tool_calls)
+            text_raw = str(_msg.get("content") or "")
+            tool_calls_raw = _tool_calls[:5]
         except Exception:  # noqa: BLE001
             tool_calls_count = 0
+            text_raw = ""
+            tool_calls_raw = []
 
         # content 为空且没有工具调用时，原样重发一次。
         # content_filter 是安全拦截，重发大概率仍被拦截，直接返回提示。
@@ -677,6 +682,10 @@ class ProviderClient:
             "model": model,
             "tools_requested": tools_requested,
             "tool_calls": tool_calls_count,
+            # 原始响应（便于确认是否原生调用）：content 未改写的正文 + tool_calls 数组
+            "finish_reason": finish_reason,
+            "text_raw": text_raw,
+            "tool_calls_raw": tool_calls_raw,
             "error": "",
         }
 
@@ -696,8 +705,9 @@ class ProviderClient:
             message = choice.get("message", {}) if isinstance(choice, dict) else {}
             finish_reason = str(choice.get("finish_reason") or "")
             text = message.get("content") or ""
-            if not text:
-                tool_text = self._format_tool_calls(message.get("tool_calls"))
+            # 不论 content 是否为空，都转换 tool_calls：
+            # 很多模型（astra 等）会先说一句话再调用工具，只在空 content 时转会丢调用
+            tool_text = self._format_tool_calls(message.get("tool_calls"))
         elif "text" in data:
             text = data["text"]
         else:

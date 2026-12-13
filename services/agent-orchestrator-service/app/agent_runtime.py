@@ -153,21 +153,25 @@ def _native_tools_json() -> str:
             if not name or name in seen:
                 continue
             seen.add(name)
+            _args_text = str(tool.get("args") or "").strip()
+            _tokens = [t.strip() for t in _args_text.split("|") if t.strip()] or ["arg"]
+            _props: dict[str, dict] = {}
+            for _i, _tok in enumerate(_tokens):
+                _key = "arg" if _i == 0 else f"arg{_i + 1}"
+                _props[_key] = {"type": "string", "description": _tok}
+            _notes = tool.get("notes") or []
+            _desc = str(tool.get("desc") or "").strip()
+            if _notes:
+                _desc += "；" + "；".join(str(n).strip() for n in _notes if str(n).strip())
             tools.append({
                 "type": "function",
                 "function": {
                     "name": name,
-                    "description": str(tool.get("desc") or "").strip()[:140],
+                    "description": _desc[:400],
                     "parameters": {
                         "type": "object",
-                        "properties": {
-                            "arg": {
-                                "type": "string",
-                                "description": (str(tool.get("args") or "").strip()
-                                                + "（多个参数用 | 分隔）")[:80],
-                            },
-                        },
-                        "required": [],
+                        "properties": _props,
+                        "required": ["arg"] if _tokens else [],
                     },
                 },
             })
