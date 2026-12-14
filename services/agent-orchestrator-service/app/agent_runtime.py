@@ -133,66 +133,61 @@ def _check_cross_send(user_id: str, tool_name: str) -> str:
     return ""
 
 
-def _native_tools_json(user_id: str = "") -> str:
-    """把全局 TOOL.json 的工具目录转成 OpenAI tools 数组（JSON 字符串）。
+def _native_tools_json(user_id: str = "", agent_id: str = "", files: list | None = None) -> str:
+    """按 agent 的 TOOL.md 选项 + 权限档位 + 能力开关，生成 OpenAI tools 数组。
 
-    参数统一成 {"args": ["..."]}，model-proxy 收到 tool_calls 后会按值顺序拼回
-    「工具调用:name|arg1|arg2」文本，orchestrator 的现有解析不用改。
+    参数按 TOOL.json 的 args（| 分隔）拆成 arg / arg2…；notes 拼进 description。
+    model-proxy 收到 tool_calls 后按值顺序拼回「工具调用:name|arg1|arg2」文本。
     """
-    try:
-        catalog = load_tool_catalog()
-    except Exception:  # noqa: BLE001
-        return ""
+    from app import context_builder as _cb
+
+    declared = "tool.md"
+    for name in files or []:
+        if str(name).strip().lower() in ("tool.md", "tool.json"):
+            declared = str(name).strip()
+            break
     allowed_levels = None
     try:
         if user_id:
             allowed_levels = set(tool_permissions.available_levels(user_id))
     except Exception:  # noqa: BLE001
         allowed_levels = None
-    tools: list[dict] = []
-    seen: set[str] = set()
-    for section in catalog.get("sections") or []:
-        if not isinstance(section, dict):
-            continue
-        for tool in section.get("tools") or []:
-            if not isinstance(tool, dict):
-                continue
-            name = str(tool.get("name") or "").strip()
-            if not name or name in seen:
-                continue
-            # 与提示词目录同口径过滤：能力开关 + 用户可用档位
-            try:
-                if not _capability_ok(tool):
-                    continue
-                if allowed_levels is not None and int(tool_level(tool)) not in allowed_levels:
-                    continue
-            except Exception:  # noqa: BLE001
-                pass
-            seen.add(name)
-            _args_text = str(tool.get("args") or "").strip()
-            _tokens = [t.strip() for t in _args_text.split("|") if t.strip()] or ["arg"]
-            _props: dict[str, dict] = {}
-            for _i, _tok in enumerate(_tokens):
-                _key = "arg" if _i == 0 else f"arg{_i + 1}"
-                _props[_key] = {"type": "string", "description": _tok}
-            _notes = tool.get("notes") or []
-            _desc = str(tool.get("desc") or "").strip()
-            if _notes:
-                _desc += "；" + "；".join(str(n).strip() for n in _notes if str(n).strip())
-            tools.append({
-                "type": "function",
-                "function": {
-                    "name": name,
-                    "description": _desc[:400],
-                    "parameters": {
-                        "type": "object",
-                        "properties": _props,
-                        "required": ["arg"] if _tokens else [],
-                    },
-                },
-            })
-    return json.dumps(tools, ensure_ascii=False) if tools else ""
+    try:
+        _prompt_dir = config.SYSTEM_PROMPT_DIR / agent_id if agent_id else config.SYSTEM_PROMPT_DIR
+        entries = _cb.select_native_tools(
+            _prompt_dir, declared, agent_id=agent_id, allowed_levels=allowed_levels
+        )
+    except Exception:  # noqa: BLE001
+        return ""
 
+    tools: list[dict] = []
+    for tool in entries:
+        name = str(tool.get("name") or "").strip()
+        if not name:
+            continue
+        _args_text = str(tool.get("args") or "").strip()
+        _tokens = [t.strip() for t in _args_text.split("|") if t.strip()] or ["arg"]
+        _props: dict[str, dict] = {}
+        for _i, _tok in enumerate(_tokens):
+            _key = "arg" if _i == 0 else f"arg{_i + 1}"
+            _props[_key] = {"type": "string", "description": _tok}
+        _notes = tool.get("notes") or []
+        _desc = str(tool.get("desc") or "").strip()
+        if _notes:
+            _desc += "；" + "；".join(str(n).strip() for n in _notes if str(n).strip())
+        tools.append({
+            "type": "function",
+            "function": {
+                "name": name,
+                "description": _desc[:400],
+                "parameters": {
+                    "type": "object",
+                    "properties": _props,
+                    "required": ["arg"] if _tokens else [],
+                },
+            },
+        })
+    return json.dumps(tools, ensure_ascii=False) if tools else ""
 
 class AgentRuntime:
     """
@@ -1445,7 +1440,7 @@ class AgentRuntime:
         # 原生工具：按 agent 配置开关（默认关闭，避免所有模型都背 50 个工具的额外 token）；
         # model-proxy 再按模型能力决定是否真的发 tools，不支持时自动回退文本协议。
         if effective.get("native_tools"):
-            _tools_json = _native_tools_json(self.user_id)
+            _tools_json = _native_tools_json(self.user_id, self.id, effective.get("files"))
             if _tools_json:
                 params["tools"] = _tools_json
                 params["tool_choice"] = "auto"

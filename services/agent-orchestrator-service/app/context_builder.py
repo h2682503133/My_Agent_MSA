@@ -896,6 +896,71 @@ def _exclude_catalog_section(options: dict, section_id: str) -> dict:
     return out
 
 
+
+def select_native_tools(
+    prompt_dir: Path,
+    declared_name: str = "tool.md",
+    agent_id: str = "",
+    allowed_levels: set[int] | None = None,
+) -> list[dict]:
+    """按 TOOL.md 的 tool-inject 选项筛选工具，供原生 tools 数组使用。
+
+    与 build_tool_injection 同一口径：sections/tools 的 include/exclude、
+    enabled=false 需点名、能力开关、用户可用档位。
+    """
+    catalog = load_tool_catalog()
+    if not catalog:
+        return []
+    name = str(declared_name or "").strip().lower()
+    if name == TOOL_CATALOG_FILENAME.lower():
+        options: dict = {"sections": ["*"], "tools": {"include": ["*"]}}
+    else:
+        path = _resolve_prompt_file(prompt_dir, "tool.md")
+        if path is None:
+            return []
+        try:
+            raw = _read_prompt_text(path, agent_id=agent_id, filename=declared_name)
+        except Exception:  # noqa: BLE001
+            return []
+        options, _body = parse_tool_options(raw)
+        if options is None:
+            # 老式手写 TOOL.md（没有 tool-inject 块）：不过滤
+            options = {"sections": ["*"], "tools": {"include": ["*"]}}
+    if options.get("enabled", True) is False:
+        return []
+
+    include_sections, exclude_sections = _normalize_selector(options.get("sections"))
+    include_tools, exclude_tools = _normalize_selector(options.get("tools"))
+
+    out: list[dict] = []
+    seen: set[str] = set()
+    for section in catalog.get("sections") or []:
+        if not isinstance(section, dict):
+            continue
+        section_id = str(section.get("id") or "").strip()
+        if section.get("enabled", True) is False and not _explicitly_named(include_sections, section_id):
+            continue
+        if not _selected(section_id, [], include_sections, exclude_sections):
+            continue
+        for tool in section.get("tools") or []:
+            if not isinstance(tool, dict):
+                continue
+            tool_name = str(tool.get("name") or "").strip()
+            if not tool_name or tool_name in seen:
+                continue
+            if tool.get("enabled", True) is False and not _explicitly_named(include_tools, tool_name):
+                continue
+            if not _selected(tool_name, tool.get("groups"), include_tools, exclude_tools):
+                continue
+            if allowed_levels is not None and tool_level(tool) not in allowed_levels:
+                continue
+            if not _capability_ok(tool):
+                continue
+            seen.add(tool_name)
+            out.append(tool)
+    return out
+
+
 def render_tool_catalog(
     catalog: dict,
     options: dict | None = None,
