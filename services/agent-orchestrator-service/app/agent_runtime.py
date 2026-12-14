@@ -20,6 +20,8 @@ from app.context_builder import (
     load_system_settings,
     load_tool_catalog,
     prompt_revision,
+    tool_level,
+    _capability_ok,
 )
 from app.context_client import AUTHOR_IN_CONTENT_KEY, ContextClient
 from app.events import TaskEventDTO, DeliveryTarget, new_event_id
@@ -131,7 +133,7 @@ def _check_cross_send(user_id: str, tool_name: str) -> str:
     return ""
 
 
-def _native_tools_json() -> str:
+def _native_tools_json(user_id: str = "") -> str:
     """把全局 TOOL.json 的工具目录转成 OpenAI tools 数组（JSON 字符串）。
 
     参数统一成 {"args": ["..."]}，model-proxy 收到 tool_calls 后会按值顺序拼回
@@ -141,6 +143,12 @@ def _native_tools_json() -> str:
         catalog = load_tool_catalog()
     except Exception:  # noqa: BLE001
         return ""
+    allowed_levels = None
+    try:
+        if user_id:
+            allowed_levels = set(tool_permissions.available_levels(user_id))
+    except Exception:  # noqa: BLE001
+        allowed_levels = None
     tools: list[dict] = []
     seen: set[str] = set()
     for section in catalog.get("sections") or []:
@@ -152,6 +160,14 @@ def _native_tools_json() -> str:
             name = str(tool.get("name") or "").strip()
             if not name or name in seen:
                 continue
+            # 与提示词目录同口径过滤：能力开关 + 用户可用档位
+            try:
+                if not _capability_ok(tool):
+                    continue
+                if allowed_levels is not None and int(tool_level(tool)) not in allowed_levels:
+                    continue
+            except Exception:  # noqa: BLE001
+                pass
             seen.add(name)
             _args_text = str(tool.get("args") or "").strip()
             _tokens = [t.strip() for t in _args_text.split("|") if t.strip()] or ["arg"]
@@ -1429,7 +1445,7 @@ class AgentRuntime:
         # 原生工具：按 agent 配置开关（默认关闭，避免所有模型都背 50 个工具的额外 token）；
         # model-proxy 再按模型能力决定是否真的发 tools，不支持时自动回退文本协议。
         if effective.get("native_tools"):
-            _tools_json = _native_tools_json()
+            _tools_json = _native_tools_json(self.user_id)
             if _tools_json:
                 params["tools"] = _tools_json
                 params["tool_choice"] = "auto"
