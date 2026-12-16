@@ -320,8 +320,11 @@ def wants_prompt_note(agent_id: str) -> bool:
     return str(agent_id or "").strip().lower() in allowed
 
 
-def describe_for_prompt(user_id: str) -> str:
-    """给提示词用的一段说明：只讲「当前能用什么」+ 黑名单工具，不暴露分级标准。"""
+def describe_for_prompt(user_id: str, allowed_names: set[str] | None = None) -> str:
+    """给提示词用的一段说明：只讲「当前能用什么」+ 黑名单工具，不暴露分级标准。
+
+    allowed_names: 非 None 时只列这些工具（按 agent 的 TOOL.md 勾选结果再过滤一层）。
+    """
     user = str(user_id or "").strip()
     levels = set(available_levels(user))
 
@@ -357,6 +360,8 @@ def describe_for_prompt(user_id: str) -> str:
                     pass
                 available.append(name)
                 seen.add(name)
+    if allowed_names is not None:
+        available = [n for n in available if n in allowed_names]
     blocked = 1 not in levels
 
     lines = ["【当前可用的工具】"]

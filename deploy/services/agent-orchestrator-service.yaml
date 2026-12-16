@@ -15,7 +15,7 @@ spec:
     spec:
       containers:
       - name: agent-orchestrator-service
-        image: agent/agent-orchestrator-service:v1.42
+        image: agent/agent-orchestrator-service:v1.43
         imagePullPolicy: IfNotPresent
         ports:
         - containerPort: 5300

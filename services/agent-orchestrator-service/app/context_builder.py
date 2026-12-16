@@ -1159,7 +1159,20 @@ class ContextBuilder:
                 from app import tool_permissions
 
                 if tool_permissions.wants_prompt_note(agent.id):
-                    permission_note = tool_permissions.describe_for_prompt(agent.user_id)
+                    allowed_names = None
+                    try:
+                        if _resolve_prompt_file(prompt_dir, "TOOL.md") is not None:
+                            _lv = set(tool_permissions.available_levels(agent.user_id))
+                            allowed_names = {
+                                t.get("name") for t in select_native_tools(
+                                    prompt_dir, "TOOL.md", agent_id=agent.id, allowed_levels=_lv
+                                ) if t.get("name")
+                            }
+                    except Exception:  # noqa: BLE001
+                        allowed_names = None
+                    permission_note = tool_permissions.describe_for_prompt(
+                        agent.user_id, allowed_names
+                    )
                     if permission_note:
                         _add_segment(parts, permission_note, when)
                 else:
