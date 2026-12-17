@@ -237,6 +237,32 @@ class _Pending:
         return "\n".join(part for part in self.texts if part).strip()
 
 
+
+def _misc_settings() -> dict:
+    """读 dashboard 杂项设置（system_settings.json）；读不到返回 {}。"""
+    try:
+        with open(config.MISC_SETTINGS_PATH, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data if isinstance(data, dict) else {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _lead_chat_id() -> str:
+    return (
+        str(_misc_settings().get("dsh_lead_chat") or "").strip()
+        or str(config.DSH_DEFAULT_CHAT or "").strip()
+        or "group:548018"
+    )
+
+
+def _lead_target_session() -> str:
+    return (
+        str(_misc_settings().get("dsh_lead_session") or "").strip()
+        or str(config.DSH_TARGET_SESSION or "").strip()
+    )
+
+
 class DshClient:
     """常驻的反向 WS 客户端（单例）。多次调用复用一条连接，避免插件 last-wins 互踢。"""
 
@@ -598,6 +624,111 @@ class DshClient:
         if effective_ws:
             return f"{merged}\n\n（dsh 工作区：{effective_ws}）"
         return merged
+
+
+    # ── ask-lead：固定通道找 lead 会话 ──────────────────────
+
+    async def _ensure_lead_session(self, chat_id: str, target_session: str) -> str:
+        """确保 chat 当前绑定的就是 target_session（必要时 /session <序号> 切回）。
+
+        返回空串表示 OK；否则返回给调用方的错误说明。
+        """
+        tail = target_session[-8:] if len(target_session) > 8 else target_session
+        await self._send_message(chat_id, "/session")
+        ack = await self._collect(chat_id, timeout=WORKSPACE_COMMAND_TIMEOUT_SECONDS, silence=1.0)
+        lines = (ack or "").splitlines()
+        current = ""
+        for line in lines:
+            if "当前" in line and "session" in line.lower():
+                current = line
+                break
+        if tail and tail in current:
+            return ""
+        idx = None
+        in_list = False
+        for line in lines:
+            if "可切回" in line or "历史会话" in line:
+                in_list = True
+                continue
+            if not in_list:
+                continue
+            m = re.match(r"\s*(\d+)\s*[.、]", line)
+            if m and tail in line:
+                idx = m.group(1)
+                break
+        if not idx:
+            return (
+                f"【lead 通道】未在 /session 列表里找到目标会话（…{tail}）。"
+                "请确认杂项 dsh_lead_session 填对、或该会话已归档。\n"
+                f"/session 输出：{(ack or '').strip()[:200]}"
+            )
+        await self._send_message(chat_id, f"/session {idx}")
+        ack2 = await self._collect(chat_id, timeout=WORKSPACE_COMMAND_TIMEOUT_SECONDS, silence=1.0)
+        low = (ack2 or "").lower()
+        if "失败" in (ack2 or "") or "error" in low or "fail" in low:
+            return (
+                f"【lead 通道】切换会话失败：{(ack2 or '').strip()[:200]}\n"
+                "（常见原因：目标会话正被 Web 端占用，等那边空闲后再试）"
+            )
+        return ""
+
+    async def _ask_lead_async(self, *, chat_id, text, target_session, timeout, silence) -> str:
+        await self._connect()
+        if target_session:
+            err = await self._ensure_lead_session(chat_id, target_session)
+            if err:
+                return err
+        pending = _Pending(silence)
+        self._pending[chat_id] = pending
+        try:
+            await self._send_message(chat_id, text)
+            merged = await self._collect(chat_id, timeout=timeout, silence=silence, pending=pending)
+        finally:
+            self._pending.pop(chat_id, None)
+        if not merged:
+            return (
+                f"【lead 无回复】消息已发到 {chat_id}，但在 {timeout:.0f}s 内没等到回复。"
+                "可能是 lead 会话正忙/未在线，稍后再试。"
+            )
+        if any(marker in merged for marker in CONFLICT_MARKERS):
+            return (
+                "【lead 会话冲突】目标会话当前被占用（DSH 一条会话同时只能有一个活回合）。\n"
+                "等当前回合结束再试。"
+            )
+        return merged
+
+    def ask_lead(self, text: str, *, timeout: float | None = None) -> str:
+        """固定通道问 lead：chat 与目标会话来自杂项设置。"""
+        prompt = str(text or "").strip()
+        if not prompt:
+            return "错误：内容不能为空"
+        chat_id = _lead_chat_id()
+        target_session = _lead_target_session()
+        ceiling = float(config.DSH_REPLY_TIMEOUT_SECONDS or 300)
+        if timeout and timeout > 0:
+            limit = min(float(timeout), ceiling)
+        else:
+            limit = ceiling
+        silence = (config.DSH_MERGE_MILLIS or 2500) / 1000.0
+        loop = self._ensure_loop()
+        future = asyncio.run_coroutine_threadsafe(
+            self._ask_lead_async(
+                chat_id=chat_id,
+                text=prompt,
+                target_session=target_session,
+                timeout=limit,
+                silence=silence,
+            ),
+            loop,
+        )
+        budget = limit + CONNECT_TIMEOUT_SECONDS + WORKSPACE_COMMAND_TIMEOUT_SECONDS * 3 + 20
+        try:
+            return future.result(timeout=budget)
+        except Exception as exc:  # noqa: BLE001
+            return (
+                f"【ask-lead 调用失败】{type(exc).__name__}: {exc}\n"
+                f"排查：DSH_ONEBOT_WS={config.DSH_ONEBOT_WS} 是否可达、token 是否一致。"
+            )
 
 def _sender_id() -> int:
     """在 dsh 侧配置里被列为 adminUsers 的那个 id（`/workspace` 命令需要）。"""

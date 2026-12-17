@@ -40,6 +40,10 @@ async function loadMiscSettings() {
     const data = await fetch('/api/misc/settings').then(r => r.json()) || {};
     if (imgCb) imgCb.checked = !!(data.image_receive_enabled !== false);
     if (idCb) idCb.checked = !!(data.main_read_identity !== false);
+    const chatEl = document.getElementById('misc-dsh-lead-chat');
+    const sessEl = document.getElementById('misc-dsh-lead-session');
+    if (chatEl) chatEl.value = data.dsh_lead_chat || '';
+    if (sessEl) sessEl.value = data.dsh_lead_session || '';
     loadCapabilities();
   } catch (e) {
     if (imgCb) imgCb.checked = true;
@@ -48,9 +52,13 @@ async function loadMiscSettings() {
 }
 
 function collectMiscSettings() {
+  const chatEl = document.getElementById('misc-dsh-lead-chat');
+  const sessEl = document.getElementById('misc-dsh-lead-session');
   return {
     image_receive_enabled: !!document.getElementById('misc-image-receive').checked,
     main_read_identity: !!document.getElementById('misc-main-identity').checked,
+    dsh_lead_chat: chatEl ? chatEl.value.trim() : '',
+    dsh_lead_session: sessEl ? sessEl.value.trim() : '',
   };
 }
 

@@ -110,6 +110,11 @@ DSH_PERMISSION_PRESET = os.getenv("DSH_PERMISSION_PRESET", "")
 DSH_TARGET_SESSION = os.getenv("DSH_TARGET_SESSION", "")
 # dsh 侧看到的"同一个工作区"的根（Windows 路径/UNC）；留空则沿用 dsh 侧默认工作区
 DSH_WORKSPACE_ROOT = os.getenv("DSH_WORKSPACE_ROOT", "")
+
+# 杂项设置（dashboard 写、tool-runtime 读）：固定 lead 通道等
+MISC_SETTINGS_PATH = os.getenv(
+    "MISC_SETTINGS_PATH", "/app/system_prompts/orchestrator/config/system_settings.json"
+)
 # ─────────────────────────────────────────────────────────────
 
 SKILL_ROOT_DIR = os.getenv("SKILL_ROOT_DIR", os.path.join(WORKSPACE_DIR, "skill"))

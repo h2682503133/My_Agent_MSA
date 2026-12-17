@@ -54,6 +54,9 @@ DEFAULT_MISC_SETTINGS = {
     "shell_allowed_users": [],
     "mnt_write_restriction_enabled": False,
     "mnt_write_allowed_users": [],
+    # DSH Lead 固定通道：集群智能体 → ask-lead → 这个 chat 上绑定的会话
+    "dsh_lead_chat": "group:548018",
+    "dsh_lead_session": "",
 }
 
 # 静态资源一律让浏览器回源校验：前端修复发布后不需要用户手动清缓存
@@ -99,6 +102,8 @@ class MiscSettingsUpdate(BaseModel):
     shell_allowed_users: list[str] | None = None
     mnt_write_restriction_enabled: bool | None = None
     mnt_write_allowed_users: list[str] | None = None
+    dsh_lead_chat: str | None = None
+    dsh_lead_session: str | None = None
 
 class ToolGenerateRequest(BaseModel):
     """按 TOOL.json 勾选结果生成智能体 TOOL.md。

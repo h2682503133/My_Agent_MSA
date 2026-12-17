@@ -628,6 +628,10 @@ class SkillRuntime:
             timeout=timeout,
         )
 
+    def dsh_lead_ask(self, text: str, timeout: int) -> str:
+        """ask-lead：固定通道（杂项里的 chat/session）给 lead 发消息并等回复。"""
+        return dsh_client.ask_lead(text, timeout=timeout)
+
     def clawhub_search(self, keyword: str, timeout: int) -> str:
         if not keyword:
             return "错误：搜索关键词不能为空"

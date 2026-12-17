@@ -125,4 +125,10 @@ tool_registry.register("skill-manual", _skill_manual, requires=("openviking",), 
 tool_registry.register("add-skill-to-viking", _add_skill_to_viking, requires=("openviking",), reason=_OPENVIKING_REASON)
 
 tool_registry.register("viking-search", _viking_search, aliases=("viking-search-memory",))
+def _ask_lead(ctx: ToolContext) -> str:
+    text = "|".join(str(a) for a in ctx.args if str(a).strip()).strip()
+    return _skill(ctx).dsh_lead_ask(text, ctx.timeout)
+
+
 tool_registry.register("dsh", _dsh, aliases=("dsh-chat",))
+tool_registry.register("ask-lead", _ask_lead, aliases=("talk-lead",))

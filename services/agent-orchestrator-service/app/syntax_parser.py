@@ -82,7 +82,7 @@ _COMMAND_LINE_RE = re.compile(
 _SHELL_TOOL_NAMES = {"shell", "run-shell", "command"}
 # 内容类工具：最后一个参数可能包含 | 和换行，需用 split("|", 2) 保留
 # browser 的 eval 参数是一段 JS，里面可能含 |（字符串拼接/正则）；必须整体保留
-_CONTENT_TOOLS = {"file-write", "codex", "browser"}
+_CONTENT_TOOLS = {"file-write", "codex", "browser", "ask-lead", "talk-lead"}
 # 位置敏感工具：保留空槽，保证 fetch 参数不错位
 _POSITIONAL_TOOLS = {"fetch"}
 _PRIORITY_SHELL_RE = re.compile(r"^\s*(?:[-*•`]\s*)?工具调用\s*:\s*shell\s*\|\s*(.*)$")
