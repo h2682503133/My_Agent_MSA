@@ -77,6 +77,7 @@ class OpenVikingContextService(openviking_context_pb2_grpc.OpenVikingContextServ
             commit_limit=request.commit_limit,
             max_messages=request.max_messages,
             metadata=dict(request.metadata),
+            notes=list(request.notes),
         )
         return openviking_context_pb2.AppendTurnResponse(ok=ok, error=error)
 

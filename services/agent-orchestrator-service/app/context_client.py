@@ -207,6 +207,7 @@ class ContextClient:
         commit_limit: int = 0,
         max_messages: int = 6,
         metadata=None,
+        notes=None,
     ):
         if openviking_context_pb2 is None or not self.backend_enabled():
             return local_append(
@@ -232,6 +233,7 @@ class ContextClient:
                 metadata=dict(metadata or {}),
                 commit_limit=commit_limit,
                 max_messages=max_messages,
+                notes=list(notes or []),
             )
             response = self._get_stub().AppendTurn(request, timeout=config.CONTEXT_TIMEOUT_SECONDS)
             if not response.ok:

@@ -92,7 +92,7 @@ python -m app.main
 ## Docker
 
 ```bash
-docker build -t agent/openviking-context-service:v1.11 .
+docker build -t agent/openviking-context-service:v1.12 .
 ```
 
 ## K8s

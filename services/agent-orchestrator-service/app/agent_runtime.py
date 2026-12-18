@@ -580,15 +580,61 @@ class AgentRuntime:
                 user_id=task.user.id,
                 session_id=task.user.session_id,
                 task_id=task.task_id,
-                user_message="工具执行记录",
-                assistant_message=summary_text,
+                user_message="",
+                assistant_message="",
                 agent_id="tool",
-                tool_summaries=[],
+                notes=[f"【工具执行记录】{summary_text}"],
                 commit_limit=commit_limit,
                 max_messages=int(tool_agent.config.get("max_messages", 6) or 6),
             )
         except Exception as exc:
             debug_log(f"[{task.user.id}] tool_log summary append failed: {exc}")
+
+    @classmethod
+    def _persist_dialog_summary(cls, task) -> None:
+        """把 main_log（智能体间对话记录）以一条记录持久化到 main 的上下文。
+
+        - 条数 >2：reader 三句话总结
+        - 条数 <=2：原样拼接成一条，不丢弃
+        - 作为单条「【智能体间对话记录】...」写进 main，不加说话人前缀
+        """
+        main_log = [str(x) for x in (getattr(task, "main_log", None) or []) if str(x).strip()]
+        if not main_log:
+            return
+        try:
+            if len(main_log) <= 2:
+                body = "\n".join(main_log)
+            else:
+                transcript = "\n".join(main_log)
+                reader = cls.get_agent("reader", task.user.session_id, task.user.id)
+                reader_profile = reader.config.get("model_profile") or reader.config.get("model") or "reader"
+                summary_messages = [
+                    {"role": "system", "content": "请在三句话内总结以下智能体间对话记录，只输出总结内容。"},
+                    {"role": "user", "content": transcript},
+                ]
+                summary_resp = cls.model_client.chat_completion(
+                    task_id=task.task_id,
+                    agent_id="reader",
+                    model_profile=reader_profile,
+                    messages=summary_messages,
+                    params={"temperature": 0.3, "max_tokens": "256", "stream": "false"},
+                )
+                body = summary_resp.get("text", "") or transcript
+            main_agent = cls.get_agent("main", task.user.session_id, task.user.id)
+            main_cfg = main_agent.config or {}
+            cls.context_client.append_turn(
+                user_id=task.user.id,
+                session_id=task.user.session_id,
+                task_id=task.task_id,
+                user_message="",
+                assistant_message="",
+                agent_id="main",
+                notes=[f"【智能体间对话记录】{body}"],
+                commit_limit=int(main_cfg.get("commit_limit", 0) or 0),
+                max_messages=int(main_cfg.get("max_messages", 6) or 6),
+            )
+        except Exception as exc:
+            debug_log(f"[{task.user.id}] main_log summary append failed: {exc}")
 
     @classmethod
     def _emit_raw_model_fallback(
@@ -1280,6 +1326,8 @@ class AgentRuntime:
                     recorded_message = final_reply
                 if not recorded_message:
                     recorded_message = final_reply
+                # 智能体间对话记录（main_log）：最终回复那条之前写入 main 的会话
+                cls._persist_dialog_summary(task)
                 cls._append_turn_for_recipients(
                     task,
                     recorded_message=recorded_message,
@@ -1292,6 +1340,10 @@ class AgentRuntime:
 
             cls._persist_tool_summary(task)
             task.tool_log.clear()
+            try:
+                task.main_log.clear()
+            except Exception:
+                pass
 
         emit(cls.build_event(task, "task_completed"))
         return final_reply

@@ -1101,6 +1101,7 @@ class OpenVikingServerBackend:
         commit_limit: int,
         max_messages: int = 0,
         metadata: dict[str, str] | None = None,
+        notes: list[str] | None = None,
     ) -> tuple[bool, str]:
         client = await self._new_client(user_id=user_id, agent_id=agent_id)
         try:
@@ -1153,7 +1154,9 @@ class OpenVikingServerBackend:
             norm_user = _strip_tag(user_message)
             is_forward = bool(norm_last) and norm_last in norm_user
 
-            if is_forward:
+            if not str(user_message or "").strip():
+                pass
+            elif is_forward:
                 debug_log(f"[grp-forward] {full_session_id} 检测到转场输入（上轮 assistant 子串），跳过 user 段")
             else:
                 # user 消息直接原样存储（<真实发言者>: 前缀已由 VikingStore 门面拼好，
@@ -1172,20 +1175,33 @@ class OpenVikingServerBackend:
             #   → 原样存储，不再补前缀
             # - 否则补 `<agent_id>: `（私聊等场景的旧行为，与改造前一致）
             # role_id 始终记真实产出者 agent_id，与正文前缀解耦。
-            await self._add_message_compat(
-                add_message,
-                session_id=full_session_id,
-                role="assistant",
-                content=format_assistant_content(
-                    assistant_message,
-                    agent_id,
-                    authoritative_prefix=_truthy(
-                        (metadata or {}).get(AUTHOR_IN_CONTENT_KEY)
+            if str(assistant_message or "").strip():
+                await self._add_message_compat(
+                    add_message,
+                    session_id=full_session_id,
+                    role="assistant",
+                    content=format_assistant_content(
+                        assistant_message,
+                        agent_id,
+                        authoritative_prefix=_truthy(
+                            (metadata or {}).get(AUTHOR_IN_CONTENT_KEY)
+                        ),
                     ),
-                ),
-                role_id=agent_id or "main",
-                peer_id=peer_id,
-            )
+                    role_id=agent_id or "main",
+                    peer_id=peer_id,
+                )
+
+            # 单条记录：原样写入，不加说话人前缀、不伴随 user 消息
+            for note in notes or []:
+                if str(note or "").strip():
+                    await self._add_message_compat(
+                        add_message,
+                        session_id=full_session_id,
+                        role="assistant",
+                        content=str(note),
+                        role_id=agent_id or "main",
+                        peer_id=peer_id,
+                    )
 
             for summary in tool_summaries or []:
                 if summary:
@@ -1554,6 +1570,7 @@ class VikingStore:
         commit_limit: int,
         max_messages: int = 0,
         metadata: dict[str, str] | None = None,
+        notes: list[str] | None = None,
     ) -> tuple[bool, str]:
         full_id = self.full_session_id(agent_id, session_id)
 
@@ -1569,12 +1586,13 @@ class VikingStore:
                 agent_id=agent_id or "main",
                 raw_session_id=session_id,
                 full_session_id=full_id,
-                user_message=f"<{user_id}>: {user_message}",
+                user_message=(f"<{user_id}>: {user_message}" if str(user_message or "").strip() else ""),
                 assistant_message=assistant_message,
                 tool_summaries=tool_summaries,
                 commit_limit=commit_limit,
                 max_messages=max_messages,
                 metadata=metadata,
+                notes=notes or [],
             ))
             if not ok:
                 debug_log(f"server append_turn failed: {error}")

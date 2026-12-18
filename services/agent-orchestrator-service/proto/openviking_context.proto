@@ -112,6 +112,7 @@ message AppendTurnRequest {
   map<string, string> metadata = 8;
   int32 commit_limit = 9;
   int32 max_messages = 10; // commit 时保留的最近消息条数（与 search_context 读取窗口对齐）
+  repeated string notes = 11; // 单条记录（原样写入一条 assistant 消息，不加说话人前缀、不伴随 user 消息）
 }
 
 message AppendTurnResponse {
