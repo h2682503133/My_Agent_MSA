@@ -591,21 +591,20 @@ class AgentRuntime:
             debug_log(f"[{task.user.id}] tool_log summary append failed: {exc}")
 
     @classmethod
-    def _persist_dialog_summary(cls, task) -> None:
-        """把 main_log（智能体间对话记录）以一条记录持久化到 main 的上下文。
+    def _build_dialog_note(cls, task) -> str:
+        """生成 main_log 的单条记录内容（【智能体间对话记录】...），失败兜底原文。
 
         - 条数 >2：reader 三句话总结
-        - 条数 <=2：原样拼接成一条，不丢弃
-        - 作为单条「【智能体间对话记录】...」写进 main，不加说话人前缀
+        - 条数 <=2：原样拼接
         """
         main_log = [str(x) for x in (getattr(task, "main_log", None) or []) if str(x).strip()]
         if not main_log:
-            return
+            return ""
+        transcript = "\n".join(main_log)
         try:
             if len(main_log) <= 2:
-                body = "\n".join(main_log)
+                body = transcript
             else:
-                transcript = "\n".join(main_log)
                 reader = cls.get_agent("reader", task.user.session_id, task.user.id)
                 reader_profile = reader.config.get("model_profile") or reader.config.get("model") or "reader"
                 summary_messages = [
@@ -620,21 +619,10 @@ class AgentRuntime:
                     params={"temperature": 0.3, "max_tokens": "256", "stream": "false"},
                 )
                 body = summary_resp.get("text", "") or transcript
-            main_agent = cls.get_agent("main", task.user.session_id, task.user.id)
-            main_cfg = main_agent.config or {}
-            cls.context_client.append_turn(
-                user_id=task.user.id,
-                session_id=task.user.session_id,
-                task_id=task.task_id,
-                user_message="",
-                assistant_message="",
-                agent_id="main",
-                notes=[f"【智能体间对话记录】{body}"],
-                commit_limit=int(main_cfg.get("commit_limit", 0) or 0),
-                max_messages=int(main_cfg.get("max_messages", 6) or 6),
-            )
+            return f"【智能体间对话记录】{body}"
         except Exception as exc:
-            debug_log(f"[{task.user.id}] main_log summary append failed: {exc}")
+            debug_log(f"[{task.user.id}] main_log dialog note failed（用原文兜底）: {exc}")
+            return f"【智能体间对话记录】{transcript}"
 
     @classmethod
     def _emit_raw_model_fallback(
@@ -984,7 +972,9 @@ class AgentRuntime:
             cls._unregister_running(task)
 
     @classmethod
-    def _record_callee_turn(cls, task, agent_id: str, dispatch_text: str, output: str) -> bool:
+    def _record_callee_turn(
+        cls, task, agent_id: str, dispatch_text: str, output: str, caller_id: str = ""
+    ) -> bool:
         """把"被调用智能体这一轮"写进**它自己**的记忆（用户调用同口径）。
 
         - 跳过 `INTER_AGENT_MEMORY_SKIP_AGENTS`（默认 tool,reader：它们是"手"和"检索器"）
@@ -1007,16 +997,23 @@ class AgentRuntime:
         try:
             callee = cls.get_agent(agent_id, task.user.session_id, task.user.id)
             callee_config = getattr(callee, "config", {}) or {}
+            # 对话指令里原本带「[MM-DD HH:MM] <caller>:」前缀；memory 里把发起者
+            # 放到 user 记录最外层的 <caller>: 标记上，避免再套一层用户 id
+            stored_text = re.sub(
+                r"^\s*\[\d{2}-\d{2} \d{2}:\d{2}\]\s*<[^>]+>:\s*", "", dispatch_text
+            )
+            meta = {"user_speaker_id": caller_id} if caller_id else None
             ok = cls.context_client.append_turn(
                 user_id=task.user.id,
                 session_id=task.user.session_id,
                 task_id=task.task_id,
-                user_message=dispatch_text,
+                user_message=stored_text,
                 assistant_message=output,
                 agent_id=agent_id,
                 tool_summaries=[],
                 commit_limit=int(callee_config.get("commit_limit", 0) or 0),
                 max_messages=int(callee_config.get("max_messages", 6) or 6),
+                metadata=meta,
             )
         except Exception as exc:  # noqa: BLE001
             debug_log(f"[{task.user.id}] [callee_memory] {agent_id} 写入失败: {exc}")
@@ -1033,6 +1030,7 @@ class AgentRuntime:
         speaker_id: str,
         commit_limit: int = 0,
         max_messages: int = 6,
+        notes: list[str] | None = None,
     ) -> None:
         """把这一轮写进短期记忆（openviking）。
 
@@ -1057,6 +1055,7 @@ class AgentRuntime:
                 tool_summaries=[],
                 commit_limit=commit_limit,
                 max_messages=max_messages,
+                notes=list(notes or []),
             )
             return
 
@@ -1092,6 +1091,7 @@ class AgentRuntime:
                     commit_limit=commit_limit,
                     max_messages=max_messages,
                     metadata={AUTHOR_IN_CONTENT_KEY: "true"},
+                    notes=(list(notes or []) if recipient == speaker_id else []),
                 )
             except Exception as exc:
                 ok = False
@@ -1253,6 +1253,7 @@ class AgentRuntime:
                     agent_id=returning_agent_id,
                     dispatch_text=(context or {}).get("dispatch") or (context or {}).get("request") or "",
                     output=str(raw_output or ""),
+                    caller_id=str(getattr(context.get("from"), "id", "") or ""),
                 )
 
             if cls._is_user_object(task.target, task):
@@ -1326,14 +1327,14 @@ class AgentRuntime:
                     recorded_message = final_reply
                 if not recorded_message:
                     recorded_message = final_reply
-                # 智能体间对话记录（main_log）：最终回复那条之前写入 main 的会话
-                cls._persist_dialog_summary(task)
+                dialog_note = cls._build_dialog_note(task)
                 cls._append_turn_for_recipients(
                     task,
                     recorded_message=recorded_message,
                     speaker_id=task.agent_id or default_agent_id,
                     commit_limit=int(default_agent_config.get("commit_limit", 0) or 0),
                     max_messages=int(default_agent_config.get("max_messages", 6) or 6),
+                    notes=[dialog_note] if dialog_note else None,
                 )
             except Exception as exc:
                 debug_log(f"[{task.user.id}] append_turn failed: {exc}")

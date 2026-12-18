@@ -1170,6 +1170,18 @@ class OpenVikingServerBackend:
                     peer_id=peer_id,
                 )
 
+            # 单条记录（如智能体间对话记录）：原样写入，位置在 user 之后、最终回复之前
+            for note in notes or []:
+                if str(note or "").strip():
+                    await self._add_message_compat(
+                        add_message,
+                        session_id=full_session_id,
+                        role="assistant",
+                        content=str(note),
+                        role_id=agent_id or "main",
+                        peer_id=peer_id,
+                    )
+
             # assistant 段归属：**以文本内容为准**（见 text_utils.format_assistant_content）
             # - 正文首部已带 `<名字>:`（调用方在群聊 / 多 agent 扇出时写入的真实发言者）
             #   → 原样存储，不再补前缀
@@ -1191,17 +1203,6 @@ class OpenVikingServerBackend:
                     peer_id=peer_id,
                 )
 
-            # 单条记录：原样写入，不加说话人前缀、不伴随 user 消息
-            for note in notes or []:
-                if str(note or "").strip():
-                    await self._add_message_compat(
-                        add_message,
-                        session_id=full_session_id,
-                        role="assistant",
-                        content=str(note),
-                        role_id=agent_id or "main",
-                        peer_id=peer_id,
-                    )
 
             for summary in tool_summaries or []:
                 if summary:
@@ -1586,7 +1587,11 @@ class VikingStore:
                 agent_id=agent_id or "main",
                 raw_session_id=session_id,
                 full_session_id=full_id,
-                user_message=(f"<{user_id}>: {user_message}" if str(user_message or "").strip() else ""),
+                user_message=(
+                    f"<{str((metadata or {}).get('user_speaker_id') or user_id).strip() or user_id}>: {user_message}"
+                    if str(user_message or "").strip()
+                    else ""
+                ),
                 assistant_message=assistant_message,
                 tool_summaries=tool_summaries,
                 commit_limit=commit_limit,
