@@ -1026,6 +1026,42 @@ def _available_tool_names(
     return out
 
 
+def _main_via_tool_block(prompt_dir: Path, allowed_levels: set[int] | None = None) -> str:
+    """main 专用：列出「可通过tool智能体调用的工具」= tool 的勾选 ∩ 全可用 − main 已有。"""
+    try:
+        catalog = load_tool_catalog()
+        main_entries = select_native_tools(
+            prompt_dir, "TOOL.md", agent_id="main", allowed_levels=allowed_levels
+        )
+        own = {
+            str(t.get("name") or "").strip()
+            for t in main_entries
+            if str(t.get("name") or "").strip()
+        }
+        try:
+            tool_entries = select_native_tools(
+                config.SYSTEM_PROMPT_DIR / "tool",
+                "TOOL.md",
+                agent_id="tool",
+                allowed_levels=allowed_levels,
+            )
+            tool_names = {
+                str(t.get("name") or "").strip()
+                for t in tool_entries
+                if str(t.get("name") or "").strip()
+            }
+        except Exception:  # noqa: BLE001
+            tool_names = None
+        all_available = _available_tool_names(catalog, allowed_levels=allowed_levels)
+        if tool_names is None:
+            via = [n for n in all_available if n not in own]
+        else:
+            via = [n for n in all_available if n in tool_names and n not in own]
+        return "【可通过tool智能体调用的工具】\n" + ("、".join(via) if via else "（无）")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def build_tool_injection(
     prompt_dir: Path,
     declared_name: str,
@@ -1041,51 +1077,6 @@ def build_tool_injection(
     """
     catalog = load_tool_catalog()
     name = str(declared_name or "").strip().lower()
-
-    if agent_id == "main":
-        # main 只拿两份名单（不注入技能常识正文 / 工具详情）：
-        #   自己直接可用的工具 + 必须通过 tool 智能体调用的（全可用 - 自己）
-        try:
-            own_entries = select_native_tools(
-                prompt_dir, declared_name, agent_id=agent_id, allowed_levels=allowed_levels
-            )
-            own_names = [
-                str(t.get("name") or "").strip()
-                for t in own_entries
-                if str(t.get("name") or "").strip()
-            ]
-            # 「可通过 tool 调用的」= tool 智能体自己 TOOL.md 勾选的工具 ∩ 全可用 - main 已有
-            # （tool 的 TOOL.md 没勾满全可用时，不能列出 tool 实际调不动的工具）
-            try:
-                tool_entries = select_native_tools(
-                    config.SYSTEM_PROMPT_DIR / "tool", "TOOL.md",
-                    agent_id="tool", allowed_levels=allowed_levels,
-                )
-                tool_names = {
-                    str(t.get("name") or "").strip()
-                    for t in tool_entries
-                    if str(t.get("name") or "").strip()
-                }
-            except Exception:  # noqa: BLE001
-                tool_names = None
-            all_available = _available_tool_names(catalog, allowed_levels=allowed_levels)
-            _own_set = set(own_names)
-            if tool_names is None:
-                via_tool = [n for n in all_available if n not in _own_set]
-            else:
-                via_tool = [n for n in all_available if n in tool_names and n not in _own_set]
-            blocks: list[str] = []
-            if native_tools:
-                blocks.append(NATIVE_TOOL_NOTE)
-            blocks.append(
-                "【你直接可用的工具】\n" + ("、".join(own_names) if own_names else "（无）")
-            )
-            blocks.append(
-                "【可通过tool智能体调用的工具】\n" + ("、".join(via_tool) if via_tool else "（无）")
-            )
-            return "\n\n".join(blocks)
-        except Exception:  # noqa: BLE001
-            pass
 
     if name == TOOL_CATALOG_FILENAME.lower():
         options: dict = {"sections": ["*"], "tools": {"include": ["*"]}}
@@ -1113,7 +1104,12 @@ def build_tool_injection(
     if native_tools:
         # 原生工具模式：工具名/描述/参数都在 tools 数组里，提示词不再重复罗列目录，
         # 只保留一句说明 + TOOL.md 里自定义的正文（如果有）。
-        return (NATIVE_TOOL_NOTE + ("\n\n" + body if body else "")).strip()
+        text = (NATIVE_TOOL_NOTE + ("\n\n" + body if body else "")).strip()
+        if agent_id == "main":
+            via_block = _main_via_tool_block(prompt_dir, allowed_levels)
+            if via_block:
+                text = (text + "\n\n" + via_block).strip() if text else via_block
+        return text
 
     if not catalog:
         debug_log("[tool] 全局 TOOL.json 缺失或为空，仅注入 TOOL.md 正文")
@@ -1125,6 +1121,10 @@ def build_tool_injection(
             text = f"{body}\n\n{text}" if text else body
         else:
             text = f"{text}\n\n{body}" if text else body
+    if agent_id == "main":
+        via_block = _main_via_tool_block(prompt_dir, allowed_levels)
+        if via_block:
+            text = f"{text}\n\n{via_block}" if text else via_block
     return text.strip()
 
 
