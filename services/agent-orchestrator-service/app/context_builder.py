@@ -995,6 +995,37 @@ def render_tool_catalog(
     return "\n\n".join(blocks)
 
 
+def _available_tool_names(
+    catalog: dict, allowed_levels: set[int] | None = None, exclude=()
+) -> list[str]:
+    """该用户全可用工具名（档位 + 能力开关，口径同 tool_permissions.describe_for_prompt）。"""
+    try:
+        from app import tool_permissions
+
+        black = getattr(tool_permissions, "BLACKLIST_TOOL", "")
+    except Exception:  # noqa: BLE001
+        black = ""
+    excluded = {str(x) for x in (exclude or [])}
+    out: list[str] = []
+    seen: set[str] = set()
+    for section in catalog.get("sections") or []:
+        if not isinstance(section, dict):
+            continue
+        for tool in section.get("tools") or []:
+            if not isinstance(tool, dict):
+                continue
+            name = str(tool.get("name") or "").strip()
+            if not name or name in seen or name in excluded or name == black:
+                continue
+            if allowed_levels is not None and tool_level(tool) not in allowed_levels:
+                continue
+            if not _capability_ok(tool):
+                continue
+            seen.add(name)
+            out.append(name)
+    return out
+
+
 def build_tool_injection(
     prompt_dir: Path,
     declared_name: str,
@@ -1010,6 +1041,34 @@ def build_tool_injection(
     """
     catalog = load_tool_catalog()
     name = str(declared_name or "").strip().lower()
+
+    if agent_id == "main":
+        # main 只拿两份名单（不注入技能常识正文 / 工具详情）：
+        #   自己直接可用的工具 + 必须通过 tool 智能体调用的（全可用 - 自己）
+        try:
+            own_entries = select_native_tools(
+                prompt_dir, declared_name, agent_id=agent_id, allowed_levels=allowed_levels
+            )
+            own_names = [
+                str(t.get("name") or "").strip()
+                for t in own_entries
+                if str(t.get("name") or "").strip()
+            ]
+            via_tool = _available_tool_names(
+                catalog, allowed_levels=allowed_levels, exclude=own_names
+            )
+            blocks: list[str] = []
+            if native_tools:
+                blocks.append(NATIVE_TOOL_NOTE)
+            blocks.append(
+                "【你直接可用的工具】\n" + ("、".join(own_names) if own_names else "（无）")
+            )
+            blocks.append(
+                "【可通过tool智能体调用的工具】\n" + ("、".join(via_tool) if via_tool else "（无）")
+            )
+            return "\n\n".join(blocks)
+        except Exception:  # noqa: BLE001
+            pass
 
     if name == TOOL_CATALOG_FILENAME.lower():
         options: dict = {"sections": ["*"], "tools": {"include": ["*"]}}
