@@ -8,19 +8,18 @@
     </||DSML|| invoke>
     </||DSML|| calls>
 
-本系统只认文本协议 `工具调用:名字|参数…`，orchestrator 的解析器不认这套标记。实测的
-两种坏法都出现过：
+本系统只认文本协议 `工具调用:名字|参数…`，orchestrator 的解析器不认这套标记。
 
-1. **只有标记**（正文没有协议行）→ 工具调用根本没执行，后面连环重试；
-2. **协议行 + 标记**（模型补写了一份）→ 标记被多行参数吞进 shell 命令（解析器按
-   "行首指令 + 吞到下一个指令"取参），命令带上一串 `</DSML>` 标签直接跑坏；
-   而且这段文本会被记进历史/工具记录，模型下一轮又照着学。
+处理原则（2026-12-22 修复后）：
+1. 正文已有 `工具调用:` 行 → 只把标记剥掉（模型已用协议表达，标记是重复/噪声）；
+2. 正文没有 → 把能解析出的 invoke（无论有没有 calls 外壳）转成 `工具调用:工具名|参数`
+   追加到原文末尾；
+3. **识别不出 invoke 时，原文原样保留**——绝不把正文清成空串（旧版会把裸 invoke
+   直接删掉、或 calls 块里 invoke 正则没匹配上就整块删掉，出现 558 -> 0 字符，下游
+   报「因不知名原因输出已丢失」）。任何情况下非空输入都不会变空。
 
-所以在这里统一收拾：**标记从正文里拿掉**；若正文没有现成的 `工具调用:` 行，
-则把标记里能解析出的 invoke 补成协议行（让调用真的发生），否则只删不补（避免重复调用）。
-
-兼容 **ASCII `|` 与全角 `｜`（U+FF5C）** 两种竖线、`calls` / `tool_calls`、参数
-`string="true"` 属性有无。
+兼容 **ASCII `|` 与全角 `｜`（U+FF5C）** 两种竖线、`calls` / `tool_calls` / `function_calls`、
+invoke/parameter 上的任意属性（如 `string="true"`）。
 
 > 踩过的坑：线上真实输出用的是**全角竖线** `<｜｜DSML｜｜ calls>`，第一版正则只写了
 > ASCII `\|`，于是整个标记原样漏过（模型输出 150 token 的标记块，一条都没被清掉）。
@@ -36,18 +35,22 @@ _OPEN = r"<" + _BAR + r"{1,2}\s*DSML\s*" + _BAR + r"{1,2}"
 _CLOSE = r"</" + _BAR + r"{1,2}\s*DSML\s*" + _BAR + r"{1,2}"
 
 _CALLS_RE = re.compile(
-    _OPEN + r"\s*(?:tool_)?calls\s*>(.*?)" + _CLOSE + r"\s*(?:tool_)?calls\s*>",
+    _OPEN + r"\s*(?:tool_)?(?:function_)?calls\s*>(.*?)"
+    + _CLOSE + r"\s*(?:tool_)?(?:function_)?calls\s*>",
     re.S | re.I,
 )
+# invoke：name 前后允许任意属性（旧正则要求 name 后面紧接 '>'，多一个属性就匹配不上）
 _INVOKE_RE = re.compile(
-    _OPEN + r"\s*invoke\s+name\s*=\s*[\"']([^\"']*)[\"']\s*>(.*?)" + _CLOSE + r"\s*invoke\s*>",
+    _OPEN + r"\s*invoke\b([^>]*)>(.*?)" + _CLOSE + r"\s*invoke\s*>",
     re.S | re.I,
 )
+# parameter：name 与其它属性顺序不限
 _PARAM_RE = re.compile(
-    _OPEN + r"\s*parameter\s+name\s*=\s*[\"']([^\"']*)[\"']"
-    r"(?:\s+string\s*=\s*[\"'][^\"']*[\"'])?\s*>(.*?)" + _CLOSE + r"\s*parameter\s*>",
+    _OPEN + r"\s*parameter\b([^>]*)>(.*?)" + _CLOSE + r"\s*parameter\s*>",
     re.S | re.I,
 )
+# name="..." 属性（用于 invoke / parameter 的属性串）
+_NAME_ATTR_RE = re.compile(r"""\bname\s*=\s*["']([^"']*)["']""")
 # 任意残留标记（开/闭、带不带关键字、孤立的闭合标签都算）
 _ANY_MARKER_RE = re.compile(_OPEN + r"[^>]*>|" + _CLOSE + r"[^>]*>", re.I)
 
@@ -67,39 +70,60 @@ def _protocol_line(tool_name: str, params: list[tuple[str, str]]) -> str:
     return f"工具调用:{tool_name}|{args}" if args else f"工具调用:{tool_name}"
 
 
-def adapt_text(text: str) -> str:
-    """把 DSML 标记从正文里拿掉；必要时补成协议行。
+def _extract_invokes(block: str) -> list[str]:
+    """从一段文本里解析 invoke → 协议行；解析不出的 invoke 忽略（由调用方兜底）。"""
+    lines: list[str] = []
+    for invoke in _INVOKE_RE.finditer(str(block or "")):
+        name_match = _NAME_ATTR_RE.search(invoke.group(1) or "")
+        name = (name_match.group(1) or "").strip() if name_match else ""
+        if not name:
+            continue
+        params: list[tuple[str, str]] = []
+        for p in _PARAM_RE.finditer(invoke.group(2) or ""):
+            p_name_match = _NAME_ATTR_RE.search(p.group(1) or "")
+            if not p_name_match:
+                continue
+            params.append(
+                ((p_name_match.group(1) or "").strip(), (p.group(2) or "").strip())
+            )
+        lines.append(_protocol_line(name, params))
+    return lines
 
-    - 正文已有 `工具调用:` 行 → 只删标记（模型已用协议表达，标记是重复/噪声）；
-    - 正文没有 → 把能解析出的 invoke 转成 `工具调用:…` 追加到末尾（让调用真的发生）；
-    - 解析不出 invoke 的坏块 → 整块删除，不留会教坏模型的残渣。
-    """
+
+def adapt_text(text: str) -> str:
+    """把 DSML 标记归一化；拿不准时保留原文，绝不返回空串。"""
     raw = str(text or "")
-    if not _ANY_MARKER_RE.search(raw):
+    if not raw or not _ANY_MARKER_RE.search(raw):
         return raw
 
     converted: list[str] = []
 
     def _repl_calls(match: re.Match) -> str:
-        block = match.group(1)
-        for invoke in _INVOKE_RE.finditer(block):
-            name = (invoke.group(1) or "").strip()
-            if not name:
-                continue
-            params = [
-                ((p.group(1) or "").strip(), (p.group(2) or "").strip())
-                for p in _PARAM_RE.finditer(invoke.group(2))
-            ]
-            converted.append(_protocol_line(name, params))
+        converted.extend(_extract_invokes(match.group(1) or ""))
         return ""
 
     out = _CALLS_RE.sub(_repl_calls, raw)
-    out = _INVOKE_RE.sub("", out)        # 裸 invoke（缺 calls 外壳）
-    out = _ANY_MARKER_RE.sub("", out)    # 残余标记（含孤立闭合标签）
+
+    # 裸 invoke（没有 calls 外壳 / 外壳没匹配上）：能解析就转协议行（旧版直接删掉）
+    def _repl_invoke(match: re.Match) -> str:
+        converted.extend(_extract_invokes(match.group(0)))
+        return ""
+
+    out = _INVOKE_RE.sub(_repl_invoke, out)
+
+    has_protocol_line = _PROTOCOL_HEAD in out
+
+    # 识别不出任何 invoke、正文也没有协议行 → 原文原样保留
+    if not converted and not has_protocol_line:
+        return raw
+
+    out = _ANY_MARKER_RE.sub("", out)  # 残余标记（含孤立闭合标签）
     out = "\n".join(line.rstrip() for line in out.splitlines()).strip()
     out = re.sub(r"\n{3,}", "\n\n", out)
 
-    if converted and _PROTOCOL_HEAD not in out:
+    if converted and not has_protocol_line:
         tail = "\n".join(converted)
         out = f"{out}\n{tail}".strip() if out else tail
-    return out
+
+    # 底线：非空输入绝不变空
+    return out if out.strip() else raw

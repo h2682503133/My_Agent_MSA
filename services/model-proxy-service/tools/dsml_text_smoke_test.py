@@ -11,7 +11,7 @@
 要求：
   - 正文已有 `工具调用:` 行 → 只删标记（不能重复调用）；
   - 正文只有标记 → 转成 `工具调用:shell|…`（让调用真的发生）；
-  - 孤立闭合标签 / 坏块 → 删掉，不留残渣（残渣会被多行参数吞进 shell 命令）。
+  - 孤立闭合标签 → 清掉；识别不出 invoke 的块 → 原文原样保留（绝不整段清空）。
 """
 
 import sys
@@ -91,8 +91,27 @@ check("行尾孤立闭合标签被清（否则会被多行参数吞进命令）"
       adapt_text(tail_junk) == "工具调用:shell|ls -la", repr(adapt_text(tail_junk)))
 
 broken = "<||DSML|| calls>没有 invoke 的垃圾</||DSML|| calls>"
-check("坏块整块删除、不留残渣", adapt_text("前后文\n" + broken) == "前后文",
+check("坏块原文原样保留（绝不整段清空）", adapt_text("前后文\n" + broken) == "前后文\n" + broken,
       repr(adapt_text("前后文\n" + broken)))
+
+print("── 2026-12-22 事故回归：绝不丢正文 ──")
+attrs_block = (
+    '<｜｜DSML｜｜ calls>\n'
+    '<｜｜DSML｜｜ invoke name="shell" string="true">\n'
+    '<｜｜DSML｜｜ parameter name="command" string="true">cd /app && curl -sL -o /tmp/hko2026.pdf "https://www.hko.gov.hk/x.pdf" && pdftotext -layout /tmp/hko2026.pdf - | head -80</｜｜DSML｜｜ parameter>\n'
+    '</｜｜DSML｜｜ invoke>\n'
+    '</｜｜DSML｜｜ calls>'
+)
+out_attrs = adapt_text(attrs_block)
+check("invoke 带额外属性也能转协议行（558->0 回归）", out_attrs.startswith("工具调用:shell|cd /app"), repr(out_attrs))
+
+bare = '<|DSML|invoke name="shell"><|DSML|parameter name="command">ls -la</|DSML|parameter></|DSML|invoke>'
+check("裸 invoke（无 calls 外壳）转协议行", adapt_text(bare) == "工具调用:shell|ls -la", repr(adapt_text(bare)))
+
+weird = "<｜DSML｜calls>无法解析的垃圾</｜DSML｜calls>"
+check("无法解析的块原文保留", adapt_text("前后文\n" + weird) == "前后文\n" + weird,
+      repr(adapt_text("前后文\n" + weird)))
+check("非空输入绝不变空", all(adapt_text(x).strip() for x in [BLOCK, bare, attrs_block, weird, "<|DSML|calls>"]))
 
 check("无标记时严格恒等（不 trim、不改空白）", adapt_text("  原文  \n\n") == "  原文  \n\n")
 
