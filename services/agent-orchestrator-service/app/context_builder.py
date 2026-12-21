@@ -1054,9 +1054,26 @@ def build_tool_injection(
                 for t in own_entries
                 if str(t.get("name") or "").strip()
             ]
-            via_tool = _available_tool_names(
-                catalog, allowed_levels=allowed_levels, exclude=own_names
-            )
+            # 「可通过 tool 调用的」= tool 智能体自己 TOOL.md 勾选的工具 ∩ 全可用 - main 已有
+            # （tool 的 TOOL.md 没勾满全可用时，不能列出 tool 实际调不动的工具）
+            try:
+                tool_entries = select_native_tools(
+                    config.SYSTEM_PROMPT_DIR / "tool", "TOOL.md",
+                    agent_id="tool", allowed_levels=allowed_levels,
+                )
+                tool_names = {
+                    str(t.get("name") or "").strip()
+                    for t in tool_entries
+                    if str(t.get("name") or "").strip()
+                }
+            except Exception:  # noqa: BLE001
+                tool_names = None
+            all_available = _available_tool_names(catalog, allowed_levels=allowed_levels)
+            _own_set = set(own_names)
+            if tool_names is None:
+                via_tool = [n for n in all_available if n not in _own_set]
+            else:
+                via_tool = [n for n in all_available if n in tool_names and n not in _own_set]
             blocks: list[str] = []
             if native_tools:
                 blocks.append(NATIVE_TOOL_NOTE)
