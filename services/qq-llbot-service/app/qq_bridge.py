@@ -365,6 +365,34 @@ def _extract_images(elements) -> list[str]:
     return urls
 
 
+def _extract_videos(elements) -> list[str]:
+    """提取消息中的视频 URL（Satori Video 元素；引用里的跟着 walk，引用自己则跳过）。"""
+    urls: list[str] = []
+
+    def walk(elems):
+        for elem in elems or []:
+            kind = _element_kind(elem)
+            if kind in ("quote", "reply"):
+                if _quote_is_self(elem):
+                    continue
+                walk(getattr(elem, "children", None) or [])
+                continue
+            if isinstance(elem, Video) or kind == "video":
+                src = getattr(elem, "src", "") or ""
+                if not src:
+                    attrs = getattr(elem, "attrs", None) or {}
+                    src = str(attrs.get("src", "") or "")
+                if src and src not in urls:
+                    urls.append(src)
+                continue
+            children = getattr(elem, "children", None) or []
+            if children:
+                walk(children)
+
+    walk(list(elements or []))
+    return urls
+
+
 def _extract_files(elements) -> list[tuple[str, str]]:
     """提取消息中的文件元素，返回 [(src, name), ...]。
 
@@ -430,11 +458,11 @@ class QQBridge:
         self._app = self._make_app()
         self._main_loop: asyncio.AbstractEventLoop | None = None
         self._sessions: dict[str, tuple[Account, MessageEvent]] = {}
-        self._on_message: Callable[[str, str, str, list[str], list[tuple[str, bytes]]], Awaitable[None]] | None = None
+        self._on_message: Callable[[str, str, str, list[str], list[tuple[str, bytes]], list[str]], Awaitable[None]] | None = None
 
-    def on_qq_message(self, handler: Callable[[str, str, str, list[str], list[tuple[str, bytes]]], Awaitable[None]]):
-        """注册 QQ 消息回调：handler(user_id, content, session_id, image_urls, files)
-        files 为已下载的 [(文件名, 字节内容), ...]"""
+    def on_qq_message(self, handler: Callable[[str, str, str, list[str], list[tuple[str, bytes]], list[str]], Awaitable[None]]):
+        """注册 QQ 消息回调：handler(user_id, content, session_id, image_urls, files, video_urls)
+        files 为已下载的 [(文件名, 字节内容), ...]；video_urls 为视频 URL 列表（由回调抽帧）。"""
         self._on_message = handler
 
     @staticmethod
@@ -457,6 +485,43 @@ class QQBridge:
             for url in urls:
                 out.append(await self._resolve_one(session, url))
             return out
+
+    async def download_media(
+        self, url: str, max_bytes: int = 0, timeout: int = 60
+    ) -> bytes:
+        """下载视频/大媒体（流式读、超限即停止），失败返回 b""。"""
+        target = self._fix_host(str(url or ""))
+        if not target:
+            return b""
+        try:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout)) as session:
+                async with session.get(target) as resp:
+                    if resp.status != 200:
+                        print(f"[qq-llbot] 媒体下载失败 status={resp.status} url={target[:70]}", flush=True)
+                        return b""
+                    try:
+                        length = int(resp.headers.get("Content-Length") or 0)
+                    except ValueError:
+                        length = 0
+                    if max_bytes and length and length > max_bytes:
+                        print(
+                            f"[qq-llbot] 媒体过大（Content-Length={length} > {max_bytes}），跳过: {target[:70]}",
+                            flush=True,
+                        )
+                        return b""
+                    buf = bytearray()
+                    async for chunk in resp.content.iter_chunked(64 * 1024):
+                        buf.extend(chunk)
+                        if max_bytes and len(buf) > max_bytes:
+                            print(
+                                f"[qq-llbot] 媒体过大（>{max_bytes}B），已中断下载: {target[:70]}",
+                                flush=True,
+                            )
+                            return b""
+                    return bytes(buf)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[qq-llbot] 媒体下载异常: {target[:70]} {type(exc).__name__}: {str(exc)[:80]}", flush=True)
+            return b""
 
     async def download_files(self, file_specs: list[tuple[str, str]], is_group: bool = False,
                              peer_id: str = "") -> list[tuple[str, bytes]]:
@@ -666,6 +731,7 @@ class QQBridge:
             await self._ensure_self_uid()
             content = _strip_at(elements)
             image_urls = _extract_images(elements)
+            video_urls = _extract_videos(elements)
             file_specs = _extract_files(elements)
 
             # 保存 session，用于后续推送回复
@@ -673,11 +739,11 @@ class QQBridge:
 
             print(
                 f"[qq-llbot] 收到 QQ 消息 user={user_id} session={session_key} "
-                f"content={content[:50]}... images={len(image_urls)} files={len(file_specs)}",
+                f"content={content[:50]}... images={len(image_urls)} videos={len(video_urls)} files={len(file_specs)}",
                 flush=True,
             )
 
-            if self._on_message and (content or image_urls or file_specs):
+            if self._on_message and (content or image_urls or video_urls or file_specs):
                 # 下载文件（顺序执行，失败/超大的会跳过）
                 peer = str(event.channel.id) if is_group else str(event.user.id)
                 files = await self.download_files(file_specs, is_group=is_group, peer_id=peer)
@@ -710,7 +776,7 @@ class QQBridge:
                     )
 
                 print(f"[qq-llbot] 投递任务: files={len(files)} content_len={len(content)}", flush=True)
-                await self._on_message(user_id, content, session_key, image_urls, files)
+                await self._on_message(user_id, content, session_key, image_urls, files, video_urls)
 
     async def send(
         self,

@@ -108,6 +108,56 @@ async def _pull_attachment_images(bridge, content: str) -> tuple[str, list[str]]
 
 
 
+def _append_media_note(content: str, note: str) -> str:
+    note = str(note or "").strip()
+    if not note:
+        return content
+    return (content + "\n" if content else "") + f"[{note}]"
+
+
+async def _apply_storyboards(
+    bridge, content: str, images: list[str], video_urls: list[str] | None
+) -> tuple[str, list[str]]:
+    """动图/视频抽帧（第二期）：失败只加说明，绝不影响消息下发。"""
+    from app import storyboard as _sb
+
+    # 动图：GIF data URL → 拼图替换；失败保留原图
+    new_images: list[str] = []
+    for img in images:
+        try:
+            sheet, note = await asyncio.to_thread(_sb.gif_storyboard, img)
+        except Exception as exc:  # noqa: BLE001
+            sheet, note = "", f"动图抽帧失败（{type(exc).__name__}）"
+        if sheet:
+            new_images.append(sheet)
+            print(f"[qq-llbot] 动图抽帧成功: {note} sheet_len={len(sheet)}", flush=True)
+        else:
+            new_images.append(img)
+        if note:
+            content = _append_media_note(content, note)
+            if not sheet:
+                print(f"[qq-llbot] 动图未抽帧（保留原图）: {note}", flush=True)
+    images = new_images
+
+    # 视频：下载（≤20MB、只看前 30s）→ 抽帧拼图 → 追加进 images
+    for url in video_urls or []:
+        try:
+            data = await bridge.download_media(
+                str(url), max_bytes=_sb.MAX_SOURCE_BYTES, timeout=60
+            )
+            sheet, note = await asyncio.to_thread(_sb.video_storyboard, data)
+        except Exception as exc:  # noqa: BLE001
+            sheet, note = "", f"视频抽帧失败（{type(exc).__name__}）"
+        if sheet:
+            images.append(sheet)
+            print(f"[qq-llbot] 视频抽帧成功: {note} sheet_len={len(sheet)}", flush=True)
+        else:
+            print(f"[qq-llbot] 视频未抽帧: {note}", flush=True)
+        if note:
+            content = _append_media_note(content, note)
+    return content, images
+
+
 async def main():
     bridge = QQBridge()
     scheduler = SchedulerClient(config.SCHEDULER_TARGET)
@@ -119,6 +169,7 @@ async def main():
         session_id: str,
         image_urls: list[str],
         files: list[tuple[str, bytes]],
+        video_urls: list[str] | None = None,
     ):
         images = [img for img in await bridge.resolve_images(image_urls) if img]
         if not content and images:
@@ -136,6 +187,8 @@ async def main():
                 f"[qq-llbot] 附件图片已加载 {len(attach_images)} 张（正文链接已移除）",
                 flush=True,
             )
+        # 动图/视频抽帧（失败不阻塞，只加说明）
+        content, images = await _apply_storyboards(bridge, content, images, video_urls)
         if not content and not images:
             return
 

@@ -2,6 +2,13 @@ FROM python:3.11-slim
 
 WORKDIR /service
 
+# ffmpeg/ffprobe：视频抽帧拼图（storyboard.py）；Pillow 在 requirements 里
+# deb.debian.org 在本机网络下经常 502/超时 → 换 aliyun 镜像源
+RUN sed -i 's|deb.debian.org|mirrors.aliyun.com|g' /etc/apt/sources.list.d/debian.sources && \
+    apt-get update && \
+    apt-get install -y --no-install-recommends ffmpeg && \
+    rm -rf /var/lib/apt/lists/*
+
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
