@@ -18,6 +18,7 @@ import re
 from pathlib import Path
 
 from app import config
+from app.outbound_markers import parse_reply
 from app.qq_bridge import QQBridge
 from app.scheduler_client import SchedulerClient
 
@@ -238,10 +239,37 @@ async def main():
                             else:
                                 print(f"[qq-llbot] 待发文件不存在: {file_abs}", flush=True)
                         if not empty_marker:
-                            delivered = await bridge.send(
-                                session_id, text=text, images=images,
-                                files=send_files, file_paths=send_paths,
-                            )
+                            has_attachment = bool(images or send_files or send_paths)
+                            suppress, parts = parse_reply(text, has_attachment=has_attachment)
+                            if suppress:
+                                print("[qq-llbot] [[noreply]] 静默：整条不发送", flush=True)
+                                delivered = True
+                            elif not parts:
+                                delivered = True
+                            else:
+                                sent_any = False
+                                for idx, part in enumerate(parts):
+                                    first = idx == 0
+                                    ok = await bridge.send(
+                                        session_id,
+                                        text=part,
+                                        images=images if first else [],
+                                        files=send_files if first else [],
+                                        file_paths=send_paths if first else [],
+                                    )
+                                    if ok:
+                                        sent_any = True
+                                    else:
+                                        print(
+                                            f"[qq-llbot] 第 {idx + 1}/{len(parts)} 段发送失败 session={session_id}",
+                                            flush=True,
+                                        )
+                                delivered = sent_any
+                                if len(parts) > 1:
+                                    print(
+                                        f"[qq-llbot] [[split]] 已按序发送 {len(parts)} 段 session={session_id}",
+                                        flush=True,
+                                    )
                     elif event_type == "task_waiting_user":
                         delivered = await bridge.send(
                             session_id, text=text or "出现某些问题，询问无法发送，请重新发送", images=[]
