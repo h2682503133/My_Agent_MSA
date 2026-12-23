@@ -16,6 +16,7 @@ from app.scheduler_client import SchedulerClient
 from app.time_parser import (
     catch_up_in_window,
     next_occurrence,
+    next_occurrence_anchored,
     interval_range_of,
     next_window_start,
     in_task_window,
@@ -301,6 +302,51 @@ def timer_scan_loop():
 
                     trigger_time = task.get("trigger_time", 0)
                     if now >= trigger_time:
+                        schedule = task.get("schedule")
+
+                        # ── 重复任务：过期太久跳过本次；固定间隔锚定原定时刻重排 ──
+                        if schedule:
+                            grace = float(getattr(config, "TIMER_OVERDUE_GRACE_SECONDS", 300) or 0)
+                            overdue = now - float(trigger_time or 0)
+                            if grace > 0 and overdue > grace:
+                                timer_log(
+                                    f"定时任务[{task.get('task_id')}]已过期 {int(overdue)}s"
+                                    f"（阈值 {int(grace)}s），跳过本次不补发"
+                                )
+                            else:
+                                in_window_now = in_task_window(task, now)
+                                if not in_window_now:
+                                    timer_log(
+                                        f"定时任务[{task.get('task_id')}]触发时刻 "
+                                        f"{time.strftime('%H:%M:%S', time.localtime(now))} "
+                                        f"不在执行时段 {task.get('window_str') or ''} 内"
+                                    )
+                                if in_window_now:
+                                    execute_timer_task(task)
+                            # 重复任务：只重排、永不删除。
+                            realign = (
+                                getattr(config, "TIMER_MISSED_WINDOW_POLICY", "realign") == "realign"
+                            )
+                            prev = task.get("trigger_time", 0)
+                            # 固定间隔用原定 trigger_time 做锚点（防漂移）；随机区间维持从 now 起算
+                            nxt = next_occurrence_anchored(
+                                schedule, task.get("window"), prev, now, realign=realign
+                            )
+                            task["trigger_time"] = nxt
+                            with open(path, "w", encoding="utf-8") as f:
+                                json.dump(task, f, ensure_ascii=False, indent=2)
+                            timer_log(
+                                f"定时任务已重排：{task.get('task_id')} 下次 "
+                                f"{time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(nxt))}"
+                            )
+                            if nxt <= now:
+                                timer_log(
+                                    f"[warn] 定时任务{task.get('task_id')}下次触发未严格递增 "
+                                    f"({nxt} <= {now})，prev={prev}"
+                                )
+                            continue
+
+                        # ── 一次性任务：行为不变 ──
                         in_window_now = in_task_window(task, now)
                         if not in_window_now:
                             timer_log(
@@ -308,13 +354,10 @@ def timer_scan_loop():
                                 f"{time.strftime('%H:%M:%S', time.localtime(now))} "
                                 f"不在执行时段 {task.get('window_str') or ''} 内"
                             )
-
-                        schedule = task.get("schedule")
-                        # 一次性任务 + 时段：到点落在时段外时，默认不是"悄悄丢掉"，
-                        # 而是顺延到下一个时段起点（realign）；skip 策略保持丢弃。
+                        # 到点落在时段外时，默认不是"悄悄丢掉"，而是顺延到下一个时段起点；
+                        # skip 策略保持丢弃。
                         if (
                             not in_window_now
-                            and not schedule
                             and task.get("window")
                             and getattr(config, "TIMER_MISSED_WINDOW_POLICY", "realign") == "realign"
                         ):
@@ -336,33 +379,7 @@ def timer_scan_loop():
 
                         if in_window_now:
                             execute_timer_task(task)
-                        schedule = task.get("schedule")
-                        if schedule:
-                            # 重复任务：只重排、**永不删除**。
-                            # 老代码用 catch_up_in_window(now, ...) 算下一次：now 本身在时段内时它会
-                            # 原样返回 now → `nxt > now` 不成立 → 任务被当成一次性任务删掉，
-                            # 表现为"循环任务过一阵就没了 / 时间在涨但从不投递"。
-                            realign = (
-                                getattr(config, "TIMER_MISSED_WINDOW_POLICY", "realign") == "realign"
-                            )
-                            prev = task.get("trigger_time", 0)
-                            nxt = next_occurrence(
-                                schedule, task.get("window"), now, realign=realign
-                            )
-                            task["trigger_time"] = nxt
-                            with open(path, "w", encoding="utf-8") as f:
-                                json.dump(task, f, ensure_ascii=False, indent=2)
-                            timer_log(
-                                f"定时任务已重排：{task.get('task_id')} 下次 "
-                                f"{time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(nxt))}"
-                            )
-                            if nxt <= now:  # 理论上不会发生，兜底告警
-                                timer_log(
-                                    f"[warn] 定时任务{task.get('task_id')}下次触发未严格递增 "
-                                    f"({nxt} <= {now})，prev={prev}"
-                                )
-                            continue
-                        # 走到这里只剩"一次性任务"：执行完就删
+                        # 一次性任务：执行完就删
                         os.remove(path)
                 except Exception as e:
                     timer_log(f"定时任务扫描失败：{path} {e}")

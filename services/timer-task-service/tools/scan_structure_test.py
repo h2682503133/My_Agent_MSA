@@ -35,7 +35,7 @@ if scan is not None:
         for n in ast.walk(scan)
         if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "execute_timer_task"
     ]
-    check("扫描循环里仍然调用 execute_timer_task（投递入口）", len(exec_calls) == 1, f"count={len(exec_calls)}")
+    check("扫描循环里仍然调用 execute_timer_task（投递入口：重复+一次性各一处）", len(exec_calls) == 2, f"count={len(exec_calls)}")
 
     removes = [
         n
@@ -49,17 +49,17 @@ if scan is not None:
         check("execute 早于重复分支兜底 remove", exec_calls[0].lineno < max(r.lineno for r in removes),
               (exec_calls[0].lineno, [r.lineno for r in removes]))
 
-    # next_occurrence 必须被用（保证严格递增）
+    # 重排必须用 next_occurrence_anchored（固定间隔锚定原定时刻、严格递增）
     used = [
         n
         for n in ast.walk(scan)
-        if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "next_occurrence"
+        if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "next_occurrence_anchored"
     ]
-    check("重排使用 next_occurrence（严格递增）", len(used) == 1, f"count={len(used)}")
+    check("重排使用 next_occurrence_anchored（锚定原定时刻、严格递增）", len(used) == 1, f"count={len(used)}")
 
 module_names = {n.name for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}
 src_text = SRC.read_text(encoding="utf-8")
-check("next_occurrence 已从 time_parser 导入", "    next_occurrence," in src_text)
+check("next_occurrence_anchored 已从 time_parser 导入", "    next_occurrence_anchored," in src_text)
 check("重复分支有永不删除注释与 continue", "永不删除" in src_text and "continue" in src_text)
 
 print()

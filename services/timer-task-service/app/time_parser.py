@@ -542,6 +542,50 @@ def next_occurrence(schedule: dict, window, now: float, *, realign: bool = True,
         nxt = now + step
     return nxt
 
+
+def is_fixed_interval(schedule: dict) -> bool:
+    """是否固定间隔重复（lo == hi；不是区间随机）。"""
+    if not schedule or schedule.get("type") != "interval":
+        return False
+    try:
+        lo, hi = _interval_range(schedule)
+    except Exception:  # noqa: BLE001
+        return False
+    return lo > 0 and lo == hi
+
+
+def next_occurrence_anchored(
+    schedule: dict, window, prev_trigger: float, now: float, *, realign: bool = True
+) -> float:
+    """重复任务下一次触发（2026-12-23 修复漂移）。
+
+    - 固定间隔（lo == hi）：以**原定触发时刻**为锚点，按 interval 推进到严格 > now；
+      不再用实际执行时刻 now 重新锚定 —— 晚触发/重启补跑不会让整条任务永久后移。
+    - 区间随机（lo != hi）：维持原逻辑（从 now 起随机间隔；随机本身没有固定相位）。
+    """
+    if is_fixed_interval(schedule) and prev_trigger and prev_trigger > 0 and now >= prev_trigger:
+        try:
+            step = int(_interval_range(schedule)[0])
+        except Exception:  # noqa: BLE001
+            step = 0
+        if step > 0:
+            if not window:
+                k = int((now - prev_trigger) // step) + 1
+                return prev_trigger + k * step
+            base = prev_trigger
+            nxt = next_occurrence(schedule, window, base, realign=realign)
+            guard = 0
+            while nxt is not None and nxt <= now and guard < 100000:
+                base = nxt
+                nxt = next_occurrence(schedule, window, base, realign=realign)
+                guard += 1
+                if nxt is None or nxt <= base:
+                    break
+            if nxt is not None and nxt > now:
+                return nxt
+    return next_occurrence(schedule, window, now, realign=realign)
+
+
 def catch_up_in_window(after_ts: float, window, interval_range) -> float:
     """把下一次触发挪进窗口：锚在窗口起点 + 一次重复偏移。
 

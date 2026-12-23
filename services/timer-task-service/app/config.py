@@ -14,6 +14,8 @@ TIMER_GRPC_PORT = env_int("TIMER_GRPC_PORT", 5103)
 TIMER_TASK_DIR = os.getenv("TIMER_TASK_DIR", "./roaming/tasks")
 TIMER_SCAN_INTERVAL_FAST = env_int("TIMER_SCAN_INTERVAL_FAST", 5)
 TIMER_SCAN_INTERVAL_SLOW = env_int("TIMER_SCAN_INTERVAL_SLOW", 60)
+# 重复任务过期超过该秒数（默认 5 分钟）：本次跳过不补发，直接排下一次
+TIMER_OVERDUE_GRACE_SECONDS = env_int("TIMER_OVERDUE_GRACE_SECONDS", 300)
 
 # gRPC callback to task-scheduler for executing timer tasks
 SCHEDULER_TARGET = os.getenv(
