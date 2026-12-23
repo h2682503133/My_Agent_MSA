@@ -1,0 +1,48 @@
+# 长工具服务（dsh / codex / ask-lead）精简镜像：
+# 同一份应用代码，但不装 playwright/chromium、openviking（及其 lark/litellm/volcengine 依赖链）。
+# 这些模块在代码里都是懒加载（只有调用 browser / viking 功能时才 import），长工具用不到。
+FROM python:3.11-slim
+
+WORKDIR /app
+
+# deb.debian.org 在本机网络下经常 502/超时 → 换 aliyun 镜像源
+RUN sed -i 's|deb.debian.org|mirrors.aliyun.com|g' /etc/apt/sources.list.d/debian.sources && \
+    apt-get update && \
+    apt-get install -y --no-install-recommends tzdata openssh-client ca-certificates && \
+    rm -rf /var/lib/apt/lists/*
+
+COPY requirements-long.txt /app/requirements-long.txt
+RUN pip install \
+    --no-cache-dir \
+    --timeout 120 \
+    --retries 10 \
+    -r /app/requirements-long.txt
+
+COPY . /app
+
+RUN find /app -type f \( \
+      -name "*.sh" -o \
+      -name "*.proto" -o \
+      -name "*.py" -o \
+      -name "Dockerfile*" -o \
+      -name "requirements*.txt" \
+    \) -exec sed -i 's/\r$//' {} \; && \
+    chmod +x /app/scripts/gen_proto.sh && \
+    bash /app/scripts/gen_proto.sh && \
+    test -f /app/app/generated/tool_runtime_pb2.py && \
+    test -f /app/app/generated/tool_runtime_pb2_grpc.py && \
+    test -f /app/app/generated/model_proxy_pb2.py && \
+    test -f /app/app/generated/model_proxy_pb2_grpc.py
+
+ENV PYTHONUNBUFFERED=1
+ENV PYTHONPATH=/app:/app/app/generated
+
+ENV TOOL_RUNTIME_HOST=0.0.0.0
+ENV TOOL_RUNTIME_PORT=5303
+ENV WORKSPACE_DIR=/app/workspace
+ENV ENABLE_SHELL_TOOLS=true
+ENV TZ=Asia/Shanghai
+
+EXPOSE 5303
+
+CMD ["python", "-m", "app.main"]

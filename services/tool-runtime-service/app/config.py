@@ -54,6 +54,12 @@ GRPC_MAX_MESSAGE_BYTES = env_int("GRPC_MAX_MESSAGE_BYTES", 64 * 1024 * 1024)
 PORT_PROXY_RANGE = os.getenv("PORT_PROXY_RANGE", "5800-5899")
 PORT_PROXY_BASE_URL = os.getenv("PORT_PROXY_BASE_URL", "http://localhost:8080/api/port")
 DEFAULT_TIMEOUT_SECONDS = env_int("DEFAULT_TIMEOUT_SECONDS", 30)
+# gRPC 线程池大小：同步 streaming handler 每个工具调用占一个 worker（长工具服务调大）
+GRPC_MAX_WORKERS = env_int("GRPC_MAX_WORKERS", 16)
+# 只允许这些工具（逗号分隔；空 = 全部允许）。长工具服务用它自保，避免误调快工具。
+TOOL_ONLY = {
+    item.strip().lower() for item in os.getenv("TOOL_ONLY", "").split(",") if item.strip()
+}
 WEB_SEARCH_MAX_RESULTS = env_int("WEB_SEARCH_MAX_RESULTS", 10)
 
 # ---- web-search（web_search.py）----

@@ -1,0 +1,25 @@
+{
+  "apiVersion": "v1",
+  "kind": "Service",
+  "metadata": {
+    "name": "tool-runtime-long",
+    "namespace": "agent",
+    "labels": {
+      "app": "tool-runtime-long"
+    }
+  },
+  "spec": {
+    "ports": [
+      {
+        "name": "grpc",
+        "port": 5303,
+        "targetPort": 5303,
+        "protocol": "TCP"
+      }
+    ],
+    "selector": {
+      "app": "tool-runtime-long"
+    },
+    "type": "ClusterIP"
+  }
+}

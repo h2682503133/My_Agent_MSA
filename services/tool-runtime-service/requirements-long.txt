@@ -1,0 +1,6 @@
+grpcio==1.76.0
+grpcio-tools==1.76.0
+protobuf==6.33.5
+requests>=2.33.0
+beautifulsoup4==4.13.4
+websockets==13.1

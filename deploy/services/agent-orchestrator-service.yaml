@@ -15,7 +15,7 @@ spec:
     spec:
       containers:
       - name: agent-orchestrator-service
-        image: agent/agent-orchestrator-service:v1.51
+        image: agent/agent-orchestrator-service:v1.52
         imagePullPolicy: IfNotPresent
         ports:
         - containerPort: 5300
@@ -30,12 +30,21 @@ spec:
           value: "model-proxy-service:5302"
         - name: TOOL_RUNTIME_TARGET
           value: "tool-runtime-service:5303"
+        # 长工具（dsh/codex/ask-lead）独立部署 + 独立超时（不占短工具 worker）
+        - name: TOOL_RUNTIME_LONG_TARGET
+          value: "tool-runtime-long.agent.svc.cluster.local:5303"
+        - name: LONG_TOOL_NAMES
+          value: "dsh,codex,ask-lead"
+        - name: LONG_TOOL_TIMEOUT_SECONDS
+          value: "3600"
         - name: AGENT_CONFIG_PATH
           value: "/app/config/agent_list.json"
         - name: SYSTEM_PROMPT_DIR
           value: "/app/system_prompt"
         - name: PROCESS_DIR
           value: "/app/config/process"
+        - name: TOOL_TIMEOUT_SECONDS
+          value: "600"
         - name: MAX_AGENT_STEPS
           value: "30"
         # 用户工作区（与 tool-runtime 同一个 PVC）：带图消息的图片由 orchestrator

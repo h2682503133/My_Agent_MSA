@@ -231,6 +231,8 @@ class AgentRuntime:
     context_client = ContextClient()
     model_client = ModelProxyClient()
     tool_client = ToolRuntimeClient()
+    # 长工具（dsh/codex/ask-lead）走单独部署，独立线程池与超时
+    long_tool_client = ToolRuntimeClient(config.TOOL_RUNTIME_LONG_TARGET)
 
     def __init__(self, agent_id: str, session_id: str, user_id: str = "default"):
         self.id = agent_id
@@ -1953,7 +1955,18 @@ class AgentRuntime:
             or getattr(getattr(task, "default_agent", None), "id", "")
             or "main"
         )
-        tool_events = self.tool_client.execute_tool(
+        _is_long_tool = tool_name.lower() in config.LONG_TOOL_NAMES
+        _tool_client = self.long_tool_client if _is_long_tool else self.tool_client
+        _tool_timeout = (
+            int(config.LONG_TOOL_TIMEOUT_SECONDS)
+            if _is_long_tool
+            else int(config.TOOL_TIMEOUT_SECONDS)
+        )
+        debug_log(
+            f"[{task.user.id}] [工具路由] {tool_name} -> "
+            f"{'long' if _is_long_tool else 'short'} ({_tool_client.target}, timeout={_tool_timeout}s)"
+        )
+        tool_events = _tool_client.execute_tool(
             task_id=task.task_id,
             tool_name=tool_name,
             args=args,
@@ -1966,6 +1979,7 @@ class AgentRuntime:
             process_max_chars=getattr(self._prompt_parts, "process_max_chars", 0),
             # 当前模式透传给工具：VRC 模式下无参 image-view = 看一眼实时画面
             mode=self.current_mode(),
+            timeout_seconds=_tool_timeout,
         )
 
         output = ""

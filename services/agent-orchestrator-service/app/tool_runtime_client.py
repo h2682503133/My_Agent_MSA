@@ -37,12 +37,13 @@ def _safe_workspace_segment(value: str | None, default: str = "default") -> str:
 
 
 class ToolRuntimeClient:
-    def __init__(self):
+    def __init__(self, target: str = ""):
         self._stub = None
+        self.target = str(target or "").strip() or config.TOOL_RUNTIME_TARGET
 
     def _get_stub(self):
         if self._stub is None:
-            channel = grpc.insecure_channel(config.TOOL_RUNTIME_TARGET)
+            channel = grpc.insecure_channel(self.target)
             self._stub = tool_runtime_pb2_grpc.ToolRuntimeStub(channel)
         return self._stub
 
@@ -70,6 +71,7 @@ class ToolRuntimeClient:
         process_max_items: int = 0,
         process_max_chars: int = 0,
         mode: str = "",
+        timeout_seconds: int = 0,
     ):
         """流式执行工具。
 
@@ -82,6 +84,7 @@ class ToolRuntimeClient:
             raise RuntimeError("tool_runtime protobuf is not generated")
 
         workspace_dir = self._build_user_workspace_dir(user_id)
+        timeout_s = int(timeout_seconds or config.TOOL_TIMEOUT_SECONDS or 120)
 
         try:
             request = tool_runtime_pb2.ExecuteToolRequest(
@@ -100,11 +103,11 @@ class ToolRuntimeClient:
                     "process_max_chars": str(int(process_max_chars or 0)),
                 },
                 workspace_dir=workspace_dir,
-                timeout_seconds=config.TOOL_TIMEOUT_SECONDS,
+                timeout_seconds=timeout_s,
             )
             stream = self._get_stub().ExecuteTool(
                 request,
-                timeout=config.TOOL_TIMEOUT_SECONDS + 10,
+                timeout=timeout_s + 10,
             )
             for event in stream:
                 artifact = None

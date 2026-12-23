@@ -1,0 +1,237 @@
+{
+  "apiVersion": "apps/v1",
+  "kind": "Deployment",
+  "metadata": {
+    "name": "tool-runtime-long",
+    "namespace": "agent",
+    "labels": {
+      "app": "tool-runtime-long"
+    }
+  },
+  "spec": {
+    "replicas": 1,
+    "selector": {
+      "matchLabels": {
+        "app": "tool-runtime-long"
+      }
+    },
+    "strategy": {
+      "rollingUpdate": {
+        "maxSurge": "25%",
+        "maxUnavailable": "25%"
+      },
+      "type": "RollingUpdate"
+    },
+    "template": {
+      "metadata": {
+        "labels": {
+          "app": "tool-runtime-long"
+        }
+      },
+      "spec": {
+        "containers": [
+          {
+            "env": [
+              {
+                "name": "GRPC_DNS_RESOLVER",
+                "value": "native"
+              },
+              {
+                "name": "NODE_IP",
+                "valueFrom": {
+                  "fieldRef": {
+                    "apiVersion": "v1",
+                    "fieldPath": "status.hostIP"
+                  }
+                }
+              },
+              {
+                "name": "TOOL_RUNTIME_HOST",
+                "value": "0.0.0.0"
+              },
+              {
+                "name": "TOOL_RUNTIME_PORT",
+                "value": "5303"
+              },
+              {
+                "name": "WORKSPACE_DIR",
+                "value": "/app/workspace"
+              },
+              {
+                "name": "ENABLE_SHELL_TOOLS",
+                "value": "true"
+              },
+              {
+                "name": "CLAW_DOWNLOAD_MODE",
+                "value": "external-vm"
+              },
+              {
+                "name": "CLAW_EXTERNAL_VM_HOST",
+                "value": "172.27.146.29"
+              },
+              {
+                "name": "CLAW_EXTERNAL_VM_USER",
+                "value": "asus"
+              },
+              {
+                "name": "CLAW_EXTERNAL_VM_PORT",
+                "value": "22"
+              },
+              {
+                "name": "CLAW_EXTERNAL_VM_SSH_KEY",
+                "value": "/app/secrets/claw-external-vm/id_rsa"
+              },
+              {
+                "name": "CLAW_EXTERNAL_VM_SKILL_ROOT_DIR",
+                "value": "/srv/nfs/my-agent/workspace/skill"
+              },
+              {
+                "name": "CLAW_EXTERNAL_VM_CLAWHUB_BIN",
+                "value": "/home/asus/.local/bin/my-agent-clawhub"
+              },
+              {
+                "name": "CODEX_BIN_PATH",
+                "value": "/home/asus/.local/bin/my-agent-codex"
+              },
+              {
+                "name": "CLAW_EXTERNAL_VM_STRICT_HOST_KEY_CHECKING",
+                "value": "false"
+              },
+              {
+                "name": "DSH_ONEBOT_TOKEN",
+                "value": "dshlink-4ef3ef4c7979f46eae4e120920ea8b39"
+              },
+              {
+                "name": "DSH_WORKSPACE_ROOT",
+                "value": "\\\\wsl.localhost\\Ubuntu-24.04\\srv\\nfs\\my-agent\\workspace"
+              },
+              {
+                "name": "DSH_SELF_ID",
+                "value": "10001"
+              },
+              {
+                "name": "DSH_SENDER_ID",
+                "value": "10086"
+              },
+              {
+                "name": "DSH_PERMISSION_PRESET"
+              },
+              {
+                "name": "DSH_TARGET_SESSION"
+              },
+              {
+                "name": "DSH_DEFAULT_CHAT",
+                "value": "group:548018"
+              },
+              {
+                "name": "DSH_SHARED_CHAT_TIMEOUT_SECONDS",
+                "value": "300"
+              },
+              {
+                "name": "DSH_REPLY_TIMEOUT_SECONDS",
+                "value": "300"
+              },
+              {
+                "name": "DSH_DEFAULT_CHAT_WORKSPACE"
+              },
+              {
+                "name": "TOOL_CATALOG_PATH",
+                "value": "/app/system_prompts/orchestrator/system_prompt/TOOL.json"
+              },
+              {
+                "name": "TOOL_ONLY",
+                "value": "dsh,codex,ask-lead"
+              },
+              {
+                "name": "GRPC_MAX_WORKERS",
+                "value": "64"
+              },
+              {
+                "name": "DEFAULT_TIMEOUT_SECONDS",
+                "value": "3600"
+              }
+            ],
+            "image": "agent/tool-runtime-long:v1.0",
+            "imagePullPolicy": "IfNotPresent",
+            "name": "tool-runtime-long",
+            "ports": [
+              {
+                "containerPort": 5303,
+                "name": "grpc",
+                "protocol": "TCP"
+              }
+            ],
+            "terminationMessagePath": "/dev/termination-log",
+            "terminationMessagePolicy": "File",
+            "volumeMounts": [
+              {
+                "mountPath": "/app/workspace",
+                "name": "workspace"
+              },
+              {
+                "mountPath": "/app/system_prompts",
+                "name": "system-prompts"
+              },
+              {
+                "mountPath": "/app/secrets/claw-external-vm",
+                "name": "claw-external-vm-ssh",
+                "readOnly": true
+              }
+            ]
+          }
+        ],
+        "dnsConfig": {
+          "nameservers": [
+            "223.5.5.5",
+            "119.29.29.29"
+          ],
+          "options": [
+            {
+              "name": "ndots",
+              "value": "2"
+            },
+            {
+              "name": "timeout",
+              "value": "2"
+            },
+            {
+              "name": "attempts",
+              "value": "3"
+            }
+          ],
+          "searches": [
+            "agent.svc.cluster.local",
+            "svc.cluster.local",
+            "cluster.local"
+          ]
+        },
+        "dnsPolicy": "ClusterFirst",
+        "restartPolicy": "Always",
+        "schedulerName": "default-scheduler",
+        "securityContext": {},
+        "terminationGracePeriodSeconds": 30,
+        "volumes": [
+          {
+            "name": "workspace",
+            "persistentVolumeClaim": {
+              "claimName": "my-agent-workspace-pvc"
+            }
+          },
+          {
+            "name": "system-prompts",
+            "persistentVolumeClaim": {
+              "claimName": "my-agent-config-pvc"
+            }
+          },
+          {
+            "name": "claw-external-vm-ssh",
+            "secret": {
+              "defaultMode": 256,
+              "secretName": "claw-external-vm-ssh"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

@@ -1,7 +1,7 @@
 {
   "_comment": "镜像版本的唯一事实源。改版本请用 `python -X utf8 deploy/release.py bump <svc>`，它会把 tag 写回 deploy/services/*.yaml、compose、tool-runtime-apply.sh、gen_protos.py、services/*/README.md；`check` 会在部署前校验漂移。pip 依赖的唯一事实源是 services/<svc>/requirements.txt。",
   "services": {
-    "agent-orchestrator-service": "v1.51",
+    "agent-orchestrator-service": "v1.52",
     "dashboard-service": "v1.4",
     "embedding-service": "v1.1",
     "frontend-service": "v1.1",
@@ -13,8 +13,9 @@
     "qq-onebot-service": "v1.1",
     "task-scheduler-service": "v1.5",
     "timer-task-service": "v1.6",
-    "tool-runtime-service": "v1.14",
-    "user-service": "v1.1"
+    "tool-runtime-service": "v1.15",
+    "user-service": "v1.1",
+    "tool-runtime-long": "v1.0"
   },
   "external": {
     "ghcr.io/volcengine/openviking": {

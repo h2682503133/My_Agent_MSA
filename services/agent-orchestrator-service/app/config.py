@@ -21,6 +21,18 @@ TOOL_RUNTIME_TARGET = os.getenv(
     "tool-runtime-service:5303",
 )
 
+# 长工具（dsh/codex/ask-lead）单独部署：走独立 gRPC target / 独立超时，不占短工具 worker
+TOOL_RUNTIME_LONG_TARGET = os.getenv(
+    "TOOL_RUNTIME_LONG_TARGET",
+    "tool-runtime-long.agent.svc.cluster.local:5303",
+)
+LONG_TOOL_NAMES = {
+    item.strip().lower()
+    for item in os.getenv("LONG_TOOL_NAMES", "dsh,codex,ask-lead").split(",")
+    if item.strip()
+}
+LONG_TOOL_TIMEOUT_SECONDS = int(os.getenv("LONG_TOOL_TIMEOUT_SECONDS", "3600"))
+
 TIMER_TASK_TARGET = os.getenv(
     "TIMER_TASK_TARGET",
     "timer-task-service.agent.svc.cluster.local:5103",

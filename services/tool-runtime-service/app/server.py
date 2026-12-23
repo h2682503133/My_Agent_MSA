@@ -84,6 +84,18 @@ class ToolRuntimeService(tool_runtime_pb2_grpc.ToolRuntimeServicer):
         args = list(request.args)
         timeout = request.timeout_seconds or config.DEFAULT_TIMEOUT_SECONDS
 
+        # 工具白名单（长工具服务 TOOL_ONLY=dsh,codex,ask-lead）：只接受指定工具
+        if config.TOOL_ONLY and tool_name.lower() not in config.TOOL_ONLY:
+            allowed = "、".join(sorted(config.TOOL_ONLY))
+            log(f"ExecuteTool 拒绝未授权工具 task_id={task_id} tool={tool_name}（本服务仅允许: {allowed}）")
+            yield tool_runtime_pb2.ExecuteToolEvent(
+                event_type="done",
+                output="",
+                logs="",
+                error=f"该服务仅允许工具：{allowed}（收到 {tool_name}）",
+            )
+            return
+
         try:
             root = workspace_root(request.workspace_dir or config.WORKSPACE_DIR)
             debug(f"ExecuteTool task_id={task_id} tool={tool_name} workspace={root}")
@@ -646,7 +658,7 @@ skill tools:
 
 def serve():
     server = grpc.server(
-        futures.ThreadPoolExecutor(max_workers=16),
+        futures.ThreadPoolExecutor(max_workers=config.GRPC_MAX_WORKERS),
         options=[
             ("grpc.max_send_message_length", config.GRPC_MAX_MESSAGE_BYTES),
             ("grpc.max_receive_message_length", config.GRPC_MAX_MESSAGE_BYTES),
@@ -659,6 +671,8 @@ def serve():
     server.start()
 
     log(f"tool-runtime-service started on {listen_addr}")
+    log(f"grpc max workers: {config.GRPC_MAX_WORKERS}")
+    log(f"tool only: {sorted(config.TOOL_ONLY) if config.TOOL_ONLY else '（全部）'}")
     log(f"workspace dir: {config.WORKSPACE_DIR}")
     log(f"skill root dir: {config.SKILL_ROOT_DIR}")
     log(f"openviking server url: {config.OPENVIKING_SERVER_URL}")
