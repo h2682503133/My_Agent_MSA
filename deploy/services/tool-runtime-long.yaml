@@ -125,11 +125,11 @@
               },
               {
                 "name": "DSH_SHARED_CHAT_TIMEOUT_SECONDS",
-                "value": "300"
+                "value": "3600"
               },
               {
                 "name": "DSH_REPLY_TIMEOUT_SECONDS",
-                "value": "300"
+                "value": "3600"
               },
               {
                 "name": "DSH_DEFAULT_CHAT_WORKSPACE"
