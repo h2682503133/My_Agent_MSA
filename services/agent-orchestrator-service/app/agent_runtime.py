@@ -1863,6 +1863,25 @@ class AgentRuntime:
             self._emit_user_message(task, emit, content, final=True, agent_id=self.id)
             return
 
+        # 同一对端不压栈（2026-12-24）：目标 == 栈顶帧的 from（上次跟当前 agent 说话 /
+        # 调用它的对象）时，这条「对话:对方|内容」等价于当前 agent 直接回话：
+        # 当作文本输出，交给主循环弹栈返给 calling agent。
+        # 否则 A→B / B→A 双方都用「对话:」来回时，每轮都多压一层栈，越堆越深。
+        try:
+            top_frame = task.agent_context[-1] if task.agent_context else {}
+            top_from = top_frame.get("from") if isinstance(top_frame, dict) else None
+            top_from_id = str(getattr(top_from, "id", "") or "").strip()
+            if top_from_id and top_from_id == str(target_agent_id or "").strip():
+                debug_log(
+                    f"[{task.user.id}] [agent_call] {self.id}->{target_agent_id} "
+                    f"与栈顶对象相同：不压栈，作为文本返回"
+                )
+                chat_log(f"[{self.user_id}] {self.id} 直接回复（同一对象，不压栈）:\n{content}")
+                task.set_temp_dialog_output(str(content or ""))
+                return
+        except Exception as exc:  # noqa: BLE001
+            debug_log(f"[{task.user.id}] [agent_call] 同对象判定失败（按原逻辑压栈）: {exc}")
+
         # 派发即入账（任务级 tool_log）：与 main_memory 的「已转交」同点同条件。
         # 放在这里而不是 syntax_parser，是为了让"这一轮被派了什么活"**无条件**留下 ——
         # 否则对方若不调工具直接回话，日志里就只有回复、没有请求，模型读不出上下文。
