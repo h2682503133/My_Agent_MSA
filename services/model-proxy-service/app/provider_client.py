@@ -1,6 +1,7 @@
 import json
 import time
 from typing import Any
+from urllib.parse import urlparse
 
 import requests
 from app.image_limits import decide_size, rate_limiter
@@ -619,15 +620,23 @@ class ProviderClient:
 
         had_tools = bool(body.get("tools"))
         tools_requested = len(body.get("tools") or [])
+        proxy_url = str(profile.get("proxy_url") or "").strip()
+        request_options = {"proxy_url": proxy_url} if proxy_url else {}
+        if proxy_url:
+            # 只把 CQU endpoint 的代理目标打进日志；这里不记录 profile/api_key。
+            debug_log(
+                f"[model-proxy] 使用 per-profile HTTPS relay model={model} "
+                f"host={urlparse(api_url).hostname} proxy={proxy_url}"
+            )
         try:
-            response = self._request(method, api_url, headers, body)
+            response = self._request(method, api_url, headers, body, **request_options)
         except Exception as exc:  # noqa: BLE001
             # 模型不支持 tools 参数时回退纯文本协议（工具调用:xxx）
             if had_tools and "400" in str(exc):
                 print(f"[model-proxy] {model} 不兼容 tools，回退文本协议: {str(exc)[:80]}", flush=True)
                 body.pop("tools", None)
                 body.pop("tool_choice", None)
-                response = self._request(method, api_url, headers, body)
+                response = self._request(method, api_url, headers, body, **request_options)
             else:
                 raise
         data = response.json()
@@ -648,7 +657,7 @@ class ProviderClient:
         # content 为空且没有工具调用时，原样重发一次。
         # content_filter 是安全拦截，重发大概率仍被拦截，直接返回提示。
         if not text and not tool_text and finish_reason != "content_filter":
-            response = self._request(method, api_url, headers, body)
+            response = self._request(method, api_url, headers, body, **request_options)
             data = response.json()
             text, finish_reason, tool_text = self._parse_openai_compatible(data)
 
@@ -856,7 +865,10 @@ class ProviderClient:
             out["images"] = images
         return out
 
-    def _request(self, method: str, url: str, headers: dict[str, str], body: dict[str, Any]) -> requests.Response:
+    def _request(
+        self, method: str, url: str, headers: dict[str, str], body: dict[str, Any],
+        *, proxy_url: str = "",
+    ) -> requests.Response:
         """发请求，带分级重试。
 
         - 4xx：不重试（参数/权限问题，重试无意义），抛 ProviderHTTPError 并带响应体
@@ -869,6 +881,10 @@ class ProviderClient:
         http_delays = [3, 3, 3]        # 5xx
         net_delays = [1, 3, 9]         # 连接 / DNS / 超时
 
+        transport = {"proxies": {"https": proxy_url}, "allow_redirects": False} if proxy_url else {}
+        if proxy_url and not url.lower().startswith("https://"):
+            raise ValueError("proxy_url requires an HTTPS model endpoint")
+
         for attempt in range(max_attempts):
             net_error = False
             try:
@@ -878,6 +894,7 @@ class ProviderClient:
                         headers=headers,
                         json=body,
                         timeout=config.REQUEST_TIMEOUT_SECONDS,
+                        **transport,
                     )
                 else:
                     response = requests.post(
@@ -885,6 +902,7 @@ class ProviderClient:
                         headers=headers,
                         json=body,
                         timeout=config.REQUEST_TIMEOUT_SECONDS,
+                        **transport,
                     )
 
                 if response.status_code < 500:
