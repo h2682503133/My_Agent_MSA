@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 
 # 伪指令（模型自己发明、从未被解析过的写法）：`→tool: …` / `←main: …` / `⇒alice: …`
@@ -584,6 +585,47 @@ _TEXT_BLOCK_RE = re.compile(
 _ATTR_NAME_RE = re.compile(r"""name\s*=\s*["']([^"']+)["']""", re.IGNORECASE)
 _ANY_CMD_PREFIX_RE = re.compile(r"^\s*(工具调用|对话|询问|切换|模式|定时任务)\s*[:：]\s*")
 
+# 通用 XML 风格工具调用：<工具名>参数</工具名>（如 <shell>ls -la</shell>）。
+# 只当标签名是 TOOL.json 里声明的工具名时才转换，避免把普通 HTML/XML 标签误当工具。
+_GENERIC_TOOL_TAG_RE = re.compile(
+    r"<\s*(?P<tag>[A-Za-z_][\w.-]{0,63})(?P<attrs>[^>]*)>(?P<body>.*?)<\s*/\s*(?P=tag)\s*>",
+    re.IGNORECASE | re.DOTALL,
+)
+_FALLBACK_TOOL_NAMES = frozenset({
+    "shell", "fetch", "download", "dsh", "codex", "ask-lead", "browser",
+    "image-view", "image-gen", "reply-image", "send-file", "viking-search",
+    "web-search", "deepseek-web-search", "file-read", "file-write",
+    "process-write", "process-remove",
+})
+_TOOL_NAMES_CACHE: dict = {"key": None, "names": frozenset()}
+
+
+def _known_tool_names() -> frozenset[str]:
+    """从 TOOL.json 读取工具名（按 mtime/size 缓存）；失败时退回核心工具名单。"""
+    try:
+        from app import config
+
+        path = config.SYSTEM_PROMPT_DIR / "TOOL.json"
+        st = path.stat()
+        key = (str(path), st.st_mtime_ns, st.st_size)
+        if _TOOL_NAMES_CACHE.get("key") == key:
+            return _TOOL_NAMES_CACHE["names"]
+        data = json.loads(path.read_text(encoding="utf-8"))
+        names: set[str] = set()
+        for section in data.get("sections") or []:
+            if not isinstance(section, dict):
+                continue
+            for tool in section.get("tools") or []:
+                if isinstance(tool, dict):
+                    name = str(tool.get("name") or "").strip().lower()
+                    if name:
+                        names.add(name)
+        result = frozenset(names) | _FALLBACK_TOOL_NAMES
+        _TOOL_NAMES_CACHE.update(key=key, names=result)
+        return result
+    except Exception:  # noqa: BLE001
+        return _FALLBACK_TOOL_NAMES
+
 
 
 # 私密块：内容不发给用户，但要留在会话历史里（带标签），并且参与记忆提取。
@@ -612,12 +654,13 @@ def strip_silent_blocks(text: str) -> str:
     return cleaned.strip()
 
 
-def promote_tagged_commands(text: str) -> str:
-    """把 <tool>/<dialog>/<ask>/<switch>/<mode>/<timer> 块提升成行首协议。
+def promote_tagged_commands(text: str, known_tools: set[str] | frozenset[str] | None = None) -> str:
+    """把 <tool>/<dialog>/<ask>/<switch>/<mode>/<timer> 以及 <工具名>参数</工具名> 提升成行首协议。
 
     - 块内已写协议前缀 → 原样保留（尊重模型显式写法）
     - 块内没写前缀     → 用标签对应的指令名补上
     - <tool name="xxx"> → 补成 工具调用:xxx|<参数>
+    - <shell>...</shell> 这类标签名是工具名的 → 补成 工具调用:shell|<参数>
     - 未闭合 / 未知标签 → 不动（当正文）
     - <text>/<reply>   → 只剥标签，内容仍算正文
     """
@@ -626,6 +669,11 @@ def promote_tagged_commands(text: str) -> str:
         return raw
 
     commands: list[str] = []
+    tool_names = (
+        frozenset(str(x).strip().lower() for x in known_tools if str(x).strip())
+        if known_tools is not None
+        else _known_tool_names()
+    )
 
     def _stash(match: re.Match) -> str:
         tag = match.group("tag").strip().lower()
@@ -645,6 +693,26 @@ def promote_tagged_commands(text: str) -> str:
         return ""
 
     body_text = _TAG_BLOCK_RE.sub(_stash, raw)
+
+    # 通用 XML 工具标签：<工具名>参数</工具名>（保留参数内换行，shell 多行命令才能跑）
+    def _stash_tool_tag(match: re.Match) -> str:
+        tag = match.group("tag").strip().lower()
+        if tag not in tool_names:
+            return match.group(0)
+        attrs = match.group("attrs") or ""
+        body = str(match.group("body") or "").strip()
+        if not body:
+            return match.group(0)
+        if _ANY_CMD_PREFIX_RE.match(body):
+            commands.append(body)
+            return ""
+        attr_name = _ATTR_NAME_RE.search(attrs)
+        name = attr_name.group(1).strip() if attr_name else tag
+        commands.append(f"工具调用:{name}|{body}")
+        return ""
+
+    body_text = _GENERIC_TOOL_TAG_RE.sub(_stash_tool_tag, body_text)
+
     if not commands:
         # 没有已知指令块时，至少把 <text>/<reply> 这类包裹剥掉
         return _TEXT_BLOCK_RE.sub(lambda m: m.group(1), body_text)
