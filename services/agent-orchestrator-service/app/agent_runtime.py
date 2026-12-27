@@ -189,6 +189,18 @@ def _native_tools_json(user_id: str = "", agent_id: str = "", files: list | None
         })
     return json.dumps(tools, ensure_ascii=False) if tools else ""
 
+
+def filter_timer_tasks_by_agent(tasks: list[dict], agent_id: str) -> list[dict]:
+    """定时任务 query 的 agent_id 过滤：空 agent_id 表示不过滤。"""
+    wanted = str(agent_id or "").strip()
+    if not wanted:
+        return list(tasks or [])
+    return [
+        t for t in (tasks or [])
+        if str((t or {}).get("agent_id", "") or "").strip() == wanted
+    ]
+
+
 class AgentRuntime:
     """
     原 core/Agent/Agent.py 的微服务化版本。
@@ -1705,6 +1717,7 @@ class AgentRuntime:
 
                 elif task_type == "query":
                     query_user_id = timer.get("content", "") or task.user.id
+                    query_agent_id = str(timer.get("agent_id", "") or "").strip()
                     resp = client.list_user_tasks(user_id=query_user_id)
                     if resp["ok"] and not resp["tasks"] and query_user_id != task.user.id:
                         # 兼容：模型填的 user_id 未命中任何任务时，回退查询当前用户
@@ -1712,8 +1725,14 @@ class AgentRuntime:
                         resp = client.list_user_tasks(user_id=query_user_id)
                     if resp["ok"]:
                         tasks = resp["tasks"]
+                        if query_agent_id:
+                            # 按给定智能体 id 过滤（同一用户下不同 agent 的任务分开）
+                            tasks = filter_timer_tasks_by_agent(tasks, query_agent_id)
                         if not tasks:
-                            reply = "当前没有定时任务"
+                            reply = (
+                                f"当前没有智能体 {query_agent_id} 的定时任务"
+                                if query_agent_id else "当前没有定时任务"
+                            )
                         else:
                             lines = ["当前定时任务列表："]
                             for t in tasks:
@@ -1721,6 +1740,7 @@ class AgentRuntime:
                                 repeat_tag = f" | 重复:{sch}" if sch else ""
                                 lines.append(
                                     f"  - [{t.get('task_id','')}] {t.get('task_type','')} "
+                                    f"| agent:{t.get('agent_id','')} "
                                     f"| {t.get('content','')} | {t.get('trigger_time_str','')}"
                                     f"{repeat_tag}"
                                 )
