@@ -1713,6 +1713,10 @@ class ContextBuilder:
         if dialog_images:
             if agent.id == "main" and image_enabled:
                 current_input_messages[1]["images"] = dialog_images
+                current_input_messages[1]["content"] += (
+                    "\n\n（图片已随本条消息附带，可直接查看并作答；同一张图不必再调用 image-view，"
+                    "只有需要回看工作区文件或实时画面时才用。）"
+                )
             elif agent.id == "main":
                 current_input_messages[1]["content"] += (
                     f"\n\n（用户本次回复中附带了 {len(dialog_images)} 张图片，"
@@ -1836,7 +1840,10 @@ class ContextBuilder:
             if task_images and image_enabled:
                 user_input_messages = [
                     {"role": "system", "content": "以下是用户在本次任务的原始请求"},
-                    {"role": "user", "content": user_content, "images": task_images},
+                    {"role": "user", "content": user_content + (
+                        "\n（图片已随本条消息附带，可直接查看并作答；同一张图不必再调用 image-view，"
+                        "只有需要回看工作区文件或实时画面时才用。）"
+                    ), "images": task_images},
                 ]
             elif task_images:
                 user_input_messages = [
