@@ -138,7 +138,7 @@ ok_searx, OK_SEARX_URL = stub_server(make_handler({
 
 many_cn, MANY_CN_URL = stub_server(make_handler({
     "/search": (200, "application/xml", lambda path: rss_doc(
-        [(f"CN 结果 {i}", f"https://cn.example/{i}", f"desc {i}") for i in range(1, 61)]
+        [(f"CN 结果 {i}", f"https://cn.example/{i}", f"desc {i} kubernetes") for i in range(1, 61)]
     )),
 }), 18103)
 

@@ -209,6 +209,22 @@ def _search_cn_html(base: str, query: str, max_results: int, timeout: int) -> li
     return parse_html(response.text, max_results)
 
 
+def _results_match_query(query: str, results: list[dict]) -> bool:
+    """回落结果的基本相关性校验：查询含 ASCII 词（如 kskbl/DeepSeek）时至少命中一个。
+
+    纯中文查询不做此校验（无空格分词容易误杀）；含英文/数字词的查询若整批结果
+    都不含任何查询词（Bing RSS 偶发回无关结果），直接丢弃换下一通道更安全。
+    """
+    needles = [t.lower() for t in re.findall(r"[A-Za-z0-9_]{2,}", str(query or ""))]
+    if not needles or not results:
+        return True
+    text = " ".join(
+        f"{r.get('title', '')} {r.get('url', '')} {r.get('snippet') or r.get('content') or ''}"
+        for r in results
+    ).lower()
+    return any(n in text for n in needles)
+
+
 def _search_cn(
     query: str,
     max_results: int,
@@ -231,6 +247,13 @@ def _search_cn(
         except Exception as exc:  # 单通道失败不致命，继续试下一通道
             log(f"web-search 国内通道 {label} 失败 query={query!r}: {exc}")
             errors.append(f"{label}: {type(exc).__name__} {exc}")
+            continue
+        if results and not _results_match_query(query, results):
+            log(
+                f"web-search 国内通道 {label} 返回 {len(results)} 条但与查询词不匹配，"
+                f"丢弃 query={query!r}"
+            )
+            errors.append(f"{label}: 结果与查询词不匹配")
             continue
         if results:
             return results[:max_results], label, ""
