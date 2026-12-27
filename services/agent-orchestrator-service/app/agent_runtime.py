@@ -1436,72 +1436,44 @@ class AgentRuntime:
         task_images = list(task.images or [])
         fresh_images = len(dialog_images)
         explicit_vision = str(task.metadata.pop("_vision_explicit", "0")) == "1"
-        minimal_view = task.metadata.pop("_image_view_return", None)
-        if not isinstance(minimal_view, dict) or not minimal_view.get("image"):
-            minimal_view = None
-        context = None
-        base_head = ""
-        base_tail = ""
-
-        if minimal_view:
-            # image-view 的 tool result 回程：只发「注意方向 + 图片」，
-            # 不注入人设、系统提示词、历史、记忆等任何附加内容。
+        image_count = len(dialog_images) + len(task_images)
+        vision_reason = ""
+        if fresh_images:
+            vision_reason = f"本轮新增 {fresh_images} 张图"
+        elif explicit_vision:
+            vision_reason = "显式调用 image-view"
+        if config.VISION_ROUTE_MODE == "auto":
+            if image_count > 0:
+                vision_reason = vision_reason or f"上下文共 {image_count} 张图（auto 模式）"
+        elif not vision_reason:
+            image_count = 0  # explicit 模式下不因历史图片切换；仅用于日志口径
+        if vision_reason:
             vision_profile = effective.get("image_model_profile")
             if vision_profile:
                 chat_log(
-                    f"[{self.user_id}] {self.id} image-view 返回（仅注意方向+图片），"
+                    f"[{self.user_id}] {self.id} 视觉路由（{vision_reason}），"
                     f"模型 {model_profile} -> {vision_profile}"
                 )
                 model_profile = vision_profile
             else:
                 debug_log(
-                    f"[{self.user_id}] {self.id} image-view 返回需要视觉模型，"
+                    f"[{self.user_id}] {self.id} 需要视觉模型（{vision_reason}），"
                     "但 agent_list 未配置 image_model_profile，沿用文本模型"
                 )
-            messages = [{
-                "role": "user",
-                "content": str(minimal_view.get("hint") or ""),
-                "images": [str(minimal_view.get("image") or "")],
-            }]
-        else:
-            image_count = len(dialog_images) + len(task_images)
-            vision_reason = ""
-            if fresh_images:
-                vision_reason = f"本轮新增 {fresh_images} 张图"
-            elif explicit_vision:
-                vision_reason = "显式调用 image-view"
-            if config.VISION_ROUTE_MODE == "auto":
-                if image_count > 0:
-                    vision_reason = vision_reason or f"上下文共 {image_count} 张图（auto 模式）"
-            elif not vision_reason:
-                image_count = 0  # explicit 模式下不因历史图片切换；仅用于日志口径
-            if vision_reason:
-                vision_profile = effective.get("image_model_profile")
-                if vision_profile:
-                    chat_log(
-                        f"[{self.user_id}] {self.id} 视觉路由（{vision_reason}），"
-                        f"模型 {model_profile} -> {vision_profile}"
-                    )
-                    model_profile = vision_profile
-                else:
-                    debug_log(
-                        f"[{self.user_id}] {self.id} 需要视觉模型（{vision_reason}），"
-                        "但 agent_list 未配置 image_model_profile，沿用文本模型"
-                    )
 
-            builder = ContextBuilder(self)
-            context = builder.build_send_context(
-                task,
-                content=content,
-                dialog_images=dialog_images,
-                image_enabled=image_receive_enabled(),
-                # 用户发的图是任务级的：每一轮都挂（deepseek 等多模态文本模型也能看图）。
-                # image-view 回看的图不进 task.images，走 temp 一次性。
-                attach_task_images=True,
-            )
-            messages = context.messages
-            base_head = context.base_head
-            base_tail = context.base_tail
+        builder = ContextBuilder(self)
+        context = builder.build_send_context(
+            task,
+            content=content,
+            dialog_images=dialog_images,
+            image_enabled=image_receive_enabled(),
+            # 用户发的图是任务级的：每一轮都挂（deepseek 等多模态文本模型也能看图）。
+            # image-view 回看的图不进 task.images，走 temp 一次性。
+            attach_task_images=True,
+        )
+        messages = context.messages
+        base_head = context.base_head
+        base_tail = context.base_tail
 
         # 采样参数白名单：agent 配置里配了才透传（model_proxy 已支持透传；
         # 模型级默认放 model profile 的 model_params，agent 级此处覆盖）
@@ -1522,7 +1494,7 @@ class AgentRuntime:
                 params[_key] = effective[_key]
         # 原生工具：按 agent 配置开关（默认关闭，避免所有模型都背 50 个工具的额外 token）；
         # model-proxy 再按模型能力决定是否真的发 tools，不支持时自动回退文本协议。
-        if not minimal_view and effective.get("native_tools"):
+        if effective.get("native_tools"):
             _tools_json = _native_tools_json(self.user_id, self.id, effective.get("files"))
             if _tools_json:
                 params["tools"] = _tools_json
@@ -1531,7 +1503,7 @@ class AgentRuntime:
         # 两阶段世界书：仅用户请求轮 + files 声明 world_info.md + 无图片（多模态轮保持单次）
         # 判定在 context_builder.build_send_context 里完成（two_phase_world_info）
         model_response = None
-        if context is not None and context.two_phase_world_info:
+        if context.two_phase_world_info:
             model_response = builder.world_info_two_phase_call(
                 task, base_head, base_tail, model_profile, params, content or ""
             )
@@ -1947,6 +1919,40 @@ class AgentRuntime:
         task.set_temp_dialog_input(dispatch_text)
         task.target.send(task, emit)
 
+    def _image_view_describe(self, task, hint: str, image_url: str) -> str:
+        """image-view 内部的最小视觉调用：只发「注意方向 + 图片」。
+
+        不经过 ContextBuilder，不注入人设、系统提示词、历史、记忆、工具日志、
+        native tools；返回视觉模型的回答文本，由 _run_tool 当作本次工具结果，
+        走普通 tool frame 弹栈回到发起调用的 agent。
+        """
+        effective = self.effective_config() or {}
+        base_profile = effective.get("model_profile") or effective.get("model") or self.id
+        vision_profile = effective.get("image_model_profile") or base_profile
+        messages = [{
+            "role": "user",
+            "content": str(hint or ""),
+            "images": [str(image_url or "")],
+        }]
+        params = {
+            "temperature": effective.get("temperature", 1),
+            "max_tokens": effective.get("max_tokens", 2048),
+            "stream": False,
+        }
+        debug_log(
+            f"[{task.user.id}] [image-view] 最小视觉调用 model={vision_profile} "
+            f"hint_len={len(str(hint or ''))}（不注入人设/系统提示/历史）"
+        )
+        response = self.model_client.chat_completion(
+            task_id=task.task_id,
+            agent_id=self.id,
+            model_profile=vision_profile,
+            messages=messages,
+            params=params,
+        )
+        text = str((response or {}).get("text") or "").strip()
+        return text or "（视觉模型未返回描述）"
+
     def _run_tool(self, task, emit: Callable[[TaskEventDTO], None]):
         tool_call = task.consume_temp_dialog_output()
         if not tool_call:
@@ -2168,13 +2174,14 @@ class AgentRuntime:
         if error:
             output = f"工具执行失败：{error}"
         elif _is_image_view and _image_view_url:
-            # image-view 的 tool result 回程只带「注意方向 + 图片」：
-            # 记到 metadata，由 send() 识别后只发这两样（不带人设/系统提示/历史）。
-            task.metadata["_image_view_return"] = {
-                "hint": _image_view_hint,
-                "image": _image_view_url,
-            }
-            output = _image_view_hint or "（已载入图片）"
+            # image-view 内部做一次最小视觉调用（只发「注意方向 + 图片」，不注入
+            # 人设/系统提示/历史/记忆）；结果作为普通 tool result 经栈帧回到发起
+            # 调用的 agent，由它照常继续产出回复。
+            try:
+                output = self._image_view_describe(task, _image_view_hint, _image_view_url)
+            except Exception as exc:  # noqa: BLE001
+                debug_log(f"[{task.user.id}] [image-view] 视觉调用失败: {exc}")
+                output = f"图片查看失败：{exc}"
 
         if not output and not error:
             output = "（工具无输出）"
