@@ -13,7 +13,7 @@
     "qq-onebot-service": "v1.1",
     "task-scheduler-service": "v1.5",
     "timer-task-service": "v1.6",
-    "tool-runtime-service": "v1.15",
+    "tool-runtime-service": "v1.16",
     "user-service": "v1.1",
     "tool-runtime-long": "v1.0"
   },

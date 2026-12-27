@@ -252,7 +252,7 @@ def _render(query: str, results: list[dict], header_note: str = "") -> str:
     for item in results:
         title = item.get("title", "无标题")
         url = item.get("url", "无链接")
-        snippet = (item.get("snippet") or item.get("content") or "")[:160]
+        snippet = (item.get("snippet") or item.get("content") or "")[:320]
         blocks.append(f"- {title}\n【网址】{url}\n{snippet}\n")
     count = len(blocks)
     return (
