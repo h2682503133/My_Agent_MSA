@@ -542,6 +542,9 @@ POST /emote {"id": 3}
 ✅ 视觉后台循环 + 抓帧/推送解耦：pilot/vision_worker.py + frames.py push 线程丢过期帧
 ✅ Kimodo 常驻 worker 失败改指数退避（宿主机内存/显存紧张时不再每 2 秒重拉）
 ✅ 自动前进时程序化走路步态（pilot/walk_cycle.py：双脚反相/抬脚/手臂反摆）
+✅ 显式「走路」动作（⟦vrc:走路|秒⟧ → 步态 + /input/Vertical）
+✅ 真机（2026-12-29 23:40）：vr_calibrate 自动校准成功，TrackingType=6；
+   站/坐/蹲/跪/躺依次切换无报错，lie 的 HMD 高度降到贴地（完整外观仍需观察端确认）
 ⏳ 状态转移仍偏"插值"；走路的世界位移目前走 /input/Vertical（非髋轨迹推算）、
    真实走廊视觉闭环验收、预生成过渡表待做
 ```

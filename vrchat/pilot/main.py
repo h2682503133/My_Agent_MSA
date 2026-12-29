@@ -342,6 +342,8 @@ def main(argv: list[str] | None = None) -> int:
                                walk_enabled=cfg.actions.walk_enabled,
                                walk_cycle_hz=cfg.actions.walk_cycle_hz,
                                walk_stride=cfg.actions.walk_stride,
+                               walk_speed=cfg.actions.walk_speed,
+                               osc_host=cfg.osc.host, osc_port=cfg.osc.port,
                                kimodo=kg,
                                on_log=_log)
         actions.start()

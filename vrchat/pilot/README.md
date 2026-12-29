@@ -352,7 +352,7 @@ tracker 编号默认按 `1=hip 2=chest 3=lf 4=rf 5=lk 6=rk 7=le 8=re`；
 | `autopilot.ttc_stop` / `lateral_turn` / `free_forward` | `1.2` / `0.3` / `0.6` | 停 / 转向 / 前进阈值 |
 | `autopilot.forward_speed` / `turn_speed` / `turn_sign` | `0.6` / `0.5` / `1.0` | `/input/Vertical`、`/input/LookHorizontal` 与方向 |
 | `actions.transition_seconds` | `0.35` | 姿态切换平滑过渡时长（0=瞬切） |
-| `actions.walk_enabled` / `walk_cycle_hz` / `walk_stride` | `true` / `1.4` / `0.12` | 自动前进时程序化走路步态 |
+| `actions.walk_enabled` / `walk_cycle_hz` / `walk_stride` / `walk_speed` | `true` / `1.4` / `0.12` / `0.6` | 程序化走路步态与显式走路动作速度 |
 | `glassvr.enabled` | `true` | 是否开 GlassVR 姿态输出（9100 / 9201-9208 / 9001-9002） |
 | `glassvr.tracker_ports` | 8 个端口 | 索引 i ↔ 第 i 个端口 |
 | `chatbox.enabled` | `true` | 是否开 chatbox 出口（`--no-chatbox` 可关） |
@@ -401,6 +401,9 @@ python tools\owner_chat_selftest.py # 主人输入框 OCR（39 项）
 - ✅ 体感：8 点 tracker（lie 待 VR+FBT 真机复验）
 - ✅ 保守闭环：`pilot/autopilot.py`（默认关闭；`POST /autopilot {"enabled":true}` 才发轴）
 - ✅ 自动前进时走路步态：`pilot/walk_cycle.py`（左右脚反相/抬脚/手臂反摆，`actions.walk_*` 可调）
+- ✅ 显式「走路」动作：`⟦vrc:走路|秒⟧` → 走路步态 + `/input/Vertical` 前进（默认 2s，结束归零回姿态）
+- ✅ FBT 真机（2026-12-29）：`vr_calibrate.py` 自动校准成功（TrackingType=6）；站/坐/蹲/跪/躺切换均无报错，
+  `lie` 的 HMD 已贴地（完整外观待观察端确认）
 - ⏳ 待真机：P2 真实场景视觉校准、走路视觉闭环验收、状态过渡表预生成
 
 ## 已知坑

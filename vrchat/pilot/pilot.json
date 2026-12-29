@@ -114,7 +114,8 @@
     "transition_seconds": 0.35,
     "walk_enabled": true,
     "walk_cycle_hz": 1.4,
-    "walk_stride": 0.12
+    "walk_stride": 0.12,
+    "walk_speed": 0.6
   },
   "invites": {
     "enabled": false,

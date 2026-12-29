@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from pilot import osc  # noqa: E402
-from pilot.actions import ActionRunner  # noqa: E402
+from pilot.actions import ActionRunner, resolve  # noqa: E402
 from pilot.autopilot import Autopilot  # noqa: E402
 from pilot.walk_cycle import WalkCycle, build_walk_state  # noqa: E402
 
@@ -62,6 +62,11 @@ class FakeControllers:
 
 states = json.loads((ROOT / "poses" / "states.json").read_text(encoding="utf-8"))["states"]
 base = states["stand"]
+
+print("=== 动作解析：走路关键词 ===")
+check("「走路」→ kind=walk", resolve("走路", 0.0).get("kind") == "walk", resolve("走路", 0.0))
+check("「散步」→ kind=walk", resolve("散步", 0.0).get("kind") == "walk", resolve("散步", 0.0))
+check("「站」仍是 posture", resolve("站", 0.0).get("kind") == "posture", resolve("站", 0.0))
 
 print("=== build_walk_state：左右脚反相 + 抬脚 + 手臂反摆 ===")
 s0 = build_walk_state(base, 0.0)

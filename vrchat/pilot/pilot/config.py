@@ -149,6 +149,7 @@ class ActionsConfig:
     walk_enabled: bool = True         # 自动行走时是否播放程序化走路步态
     walk_cycle_hz: float = 1.4        # 走路循环频率（步/秒）
     walk_stride: float = 0.12         # 脚前后摆动幅度（米）
+    walk_speed: float = 0.6           # 显式走路动作的 /input/Vertical 速度
 
 
 @dataclass
@@ -329,6 +330,7 @@ class PilotConfig:
             walk_enabled=bool(ac.get("walk_enabled", self.actions.walk_enabled)),
             walk_cycle_hz=float(ac.get("walk_cycle_hz", self.actions.walk_cycle_hz)),
             walk_stride=float(ac.get("walk_stride", self.actions.walk_stride)),
+            walk_speed=float(ac.get("walk_speed", self.actions.walk_speed)),
         )
         km = raw.get("kimodo") or {}
         self.kimodo = KimodoConfig(

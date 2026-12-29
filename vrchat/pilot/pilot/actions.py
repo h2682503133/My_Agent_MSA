@@ -67,6 +67,7 @@ HEAD_RULES: list[tuple[tuple[str, ...], str, float]] = [
 ]
 
 TURN_KEYWORDS = ("转身", "转向", "面向", "朝向", "转")
+WALK_KEYWORDS = ("走路", "行走", "散步", "往前走", "前进", "迈步")
 
 
 def resolve(action: str, degrees: float = 0.0) -> dict:
@@ -92,6 +93,9 @@ def resolve(action: str, degrees: float = 0.0) -> dict:
         yaw = degrees if abs(degrees) > 1.0 else 90.0
         return {"kind": "head", "axis": "yaw", "value": yaw, "revert": False}
 
+    if any(k in text for k in WALK_KEYWORDS):
+        return {"kind": "walk", "target": "walk", "seconds": 2.0, "revert": True}
+
     return {"kind": "unsupported", "target": text, "reason": "no_rule"}
 
 
@@ -108,6 +112,9 @@ class ActionRunner:
                  walk_enabled: bool = True,
                  walk_cycle_hz: float = 1.4,
                  walk_stride: float = 0.12,
+                 walk_speed: float = 0.6,
+                 osc_host: str = "127.0.0.1",
+                 osc_port: int = 9010,
                  kimodo=None,
                  on_log=None) -> None:
         self.poses = poses
@@ -122,6 +129,9 @@ class ActionRunner:
         self.walk_enabled = bool(walk_enabled)
         self.walk_cycle_hz = max(0.2, float(walk_cycle_hz or 1.4))
         self.walk_stride = max(0.0, float(walk_stride or 0.12))
+        self.walk_speed = max(0.1, min(1.0, float(walk_speed or 0.6)))
+        self.osc_host = osc_host
+        self.osc_port = int(osc_port or 9010)
         self._walk: WalkCycle | None = None
         # 整体身高缩放：states.json 里的是"标准身材"，乘这个数就能整体变高/变矮
         self.scale = max(0.5, min(2.0, float(scale or 1.0)))
@@ -295,13 +305,20 @@ class ActionRunner:
         self.current_spec = spec
         self.last_action = spec.get("action", "")
         kind = spec["kind"]
-        if kind == "posture":
-            self._apply_posture(spec["target"])
-        elif kind == "head":
-            self._head(spec)
-        elif kind == "motion":
-            self._play_motion(spec["target"])
-        self.done += 1
+        try:
+            if kind == "posture":
+                self._apply_posture(spec["target"])
+            elif kind == "head":
+                self._head(spec)
+            elif kind == "motion":
+                self._play_motion(spec["target"])
+            elif kind == "walk":
+                self._walk_for(float(spec.get("seconds") or 2.0))
+            self.done += 1
+        except Exception as exc:  # noqa: BLE001 —— 动作失败不能让 HTTP/队列线程崩
+            self.errors += 1
+            self.last_error = f"action_failed: {type(exc).__name__}: {exc}"
+            self._say(f"[action] 执行失败：{self.last_error}")
 
     @staticmethod
     def _blend_states(a: dict, b: dict, t: float) -> dict:
@@ -327,8 +344,18 @@ class ActionRunner:
         ar, br = a.get("rotations") or {}, b.get("rotations") or {}
         out["rotations"] = {}
         for key in set(ar) | set(br):
-            ra, rb = ar.get(key) or [0, 0, 0], br.get(key) or [0, 0, 0]
-            out["rotations"][key] = [lerp(x, y) for x, y in zip(ra, rb)]
+            ra, rb = ar.get(key), br.get(key)
+            qa = list(ra) if isinstance(ra, (list, tuple)) and len(ra) == 4 else None
+            qb = list(rb) if isinstance(rb, (list, tuple)) and len(rb) == 4 else None
+            if qa is None and qb is None:
+                continue
+            qa = qa or [1.0, 0.0, 0.0, 0.0]
+            qb = qb or [1.0, 0.0, 0.0, 0.0]
+            q = [lerp(x, y) for x, y in zip(qa, qb)]
+            n = sum(v * v for v in q) ** 0.5
+            if n > 0:
+                q = [v / n for v in q]
+            out["rotations"][key] = q
         ac, bc = a.get("controllers") or {}, b.get("controllers") or {}
         out["controllers"] = {}
         for side in set(ac) | set(bc):
@@ -383,6 +410,29 @@ class ActionRunner:
                 time.sleep(1.0 / 30.0)
         self._apply_state(state, name=name)
         self._say(f"[action] 姿态 → {name}" + (f"（过渡 {trans:.2f}s）" if prev is not None and trans > 0 else ""))
+
+    def _walk_for(self, seconds: float) -> None:
+        """显式「走路」动作：步态循环 + /input/Vertical 前进，结束后归零并回姿态。"""
+        if not self.walk_enabled or self.poses is None:
+            self.last_error = "walk_disabled"
+            return
+        seconds = max(0.2, min(8.0, float(seconds or 2.0)))
+        self._say(f"[action] 走路 {seconds:.1f}s")
+        from . import osc
+
+        started = self.set_walking(True)
+        if not started:
+            self.last_error = "walk_start_failed"
+            return
+        t0 = time.perf_counter()
+        try:
+            while time.perf_counter() - t0 < seconds:
+                osc.send("/input/Vertical", self.walk_speed,
+                         host=self.osc_host, port=self.osc_port)
+                time.sleep(0.05)
+        finally:
+            osc.send("/input/Vertical", 0.0, host=self.osc_host, port=self.osc_port)
+            self.stop_walk(restore=True)
 
     def _head(self, spec: dict) -> None:
         axis = spec["axis"]
