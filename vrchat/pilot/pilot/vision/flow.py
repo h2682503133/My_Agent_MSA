@@ -94,9 +94,12 @@ class FlowProvider:
                 and effective > max(0.0015, self._noise)):
             ttc = round(min(999.0, 1.0 / (effective * max(1.0, self.rate_hz))), 2)
 
-        # TTC 做中值平滑，抑制单帧抖动
+        # TTC 做中值平滑，抑制单帧抖动；一旦静止就清空历史，
+        # 否则上次移动留下的 TTC 会永久残留，autopilot 停一次就再也起不来。
         history = getattr(self, "_ttc_hist", [])
-        if ttc is not None:
+        if not self._moving:
+            history = []
+        elif ttc is not None:
             history.append(ttc)
             history = history[-5:]
         self._ttc_hist = history

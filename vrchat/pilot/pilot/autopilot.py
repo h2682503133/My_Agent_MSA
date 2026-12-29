@@ -90,6 +90,8 @@ class Autopilot:
         self.ticks = 0
         self.last_error = ""
         self._last_sent = (None, None)
+        self._turn_started: float | None = None
+        self._turn_locked = False   # 连续转向超时后锁住，直到真的能前进或重新开启
 
     # ── 对外 ─────────────────────────────────────────────────
 
@@ -111,6 +113,8 @@ class Autopilot:
             self._say("[autopilot] OFF（轴已归零）")
         if not enabled:
             self._notify_move(False)
+            self._turn_started = None
+            self._turn_locked = False
             self.last_action = "stop"
             self.last_reason = "disabled"
         elif changed:
@@ -169,6 +173,7 @@ class Autopilot:
                 "turn_speed": float(_get(self.cfg, "turn_speed", 0.5)),
                 "turn_sign": float(_get(self.cfg, "turn_sign", 1.0)),
                 "stale_seconds": float(_get(self.cfg, "stale_seconds", 0.8)),
+                "max_turn_seconds": float(_get(self.cfg, "max_turn_seconds", 2.5)),
             },
         }
 
@@ -193,6 +198,26 @@ class Autopilot:
                 self._stop.wait(interval - elapsed)
 
     def _apply(self, decision: dict) -> None:
+        # 连续原地转向限时：自由空间启发式在纹理/开阔场景里可能一直"还有更空的一边"，
+        # 不设上限会原地转圈；超时直接停车，等人/下次感知再判断。
+        action = str(decision.get("action") or "stop")
+        max_turn = float(_get(self.cfg, "max_turn_seconds", 2.5))
+        if action in ("turn_right", "turn_left", "turn_free"):
+            now = time.time()
+            if self._turn_locked:
+                decision = {"vertical": 0.0, "look": 0.0, "action": "stop",
+                            "reason": "turn_locked"}
+            elif self._turn_started is None:
+                self._turn_started = now
+            elif max_turn > 0 and now - self._turn_started > max_turn:
+                decision = {"vertical": 0.0, "look": 0.0, "action": "stop",
+                            "reason": f"turn_timeout>{max_turn:.1f}s"}
+                self._turn_started = None
+                self._turn_locked = True
+        else:
+            self._turn_started = None
+            if action == "forward":
+                self._turn_locked = False
         vertical = float(decision.get("vertical", 0.0) or 0.0)
         look = float(decision.get("look", 0.0) or 0.0)
         self.ticks += 1
@@ -216,13 +241,17 @@ class Autopilot:
     def _notify_move(self, moving: bool) -> None:
         if moving == self._moving_gait:
             return
+        if callable(self._on_move):
+            try:
+                ok = self._on_move(bool(moving))
+                # 开始走路时若动作队列正忙，回调会返回 False；不要记成已切换，下一 tick 重试
+                if moving and ok is False:
+                    return
+            except Exception as exc:  # noqa: BLE001
+                self.last_error = f"on_move_failed: {exc}"
+                if moving:
+                    return
         self._moving_gait = moving
-        if not callable(self._on_move):
-            return
-        try:
-            self._on_move(bool(moving))
-        except Exception as exc:  # noqa: BLE001
-            self.last_error = f"on_move_failed: {exc}"
 
     def _say(self, line: str) -> None:
         if self._log:

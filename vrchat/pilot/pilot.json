@@ -52,7 +52,8 @@
     "forward_speed": 0.6,
     "turn_speed": 0.5,
     "turn_sign": 1.0,
-    "stale_seconds": 0.8
+    "stale_seconds": 0.8,
+    "max_turn_seconds": 2.5
   },
   "tracking": {
     "enabled": false

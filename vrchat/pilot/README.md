@@ -351,6 +351,7 @@ tracker 编号默认按 `1=hip 2=chest 3=lf 4=rf 5=lk 6=rk 7=le 8=re`；
 | `autopilot.enabled` | `false` | 保守闭环总开关；也可 POST `/autopilot {"enabled":true}` 临时开 |
 | `autopilot.ttc_stop` / `lateral_turn` / `free_forward` | `1.2` / `0.3` / `0.45` | 停 / 转向 / 前进阈值（free 阈值按干净主世界实测校准） |
 | `autopilot.forward_speed` / `turn_speed` / `turn_sign` | `0.6` / `0.5` / `1.0` | `/input/Vertical`、`/input/LookHorizontal` 与方向 |
+| `autopilot.stale_seconds` / `max_turn_seconds` | `0.8` / `2.5` | 感知过期停 / 连续转向超时自动锁停 |
 | `actions.transition_seconds` | `0.35` | 姿态切换平滑过渡时长（0=瞬切） |
 | `actions.walk_enabled` / `walk_cycle_hz` / `walk_stride` / `walk_speed` | `true` / `1.4` / `0.12` / `0.6` | 程序化走路步态与显式走路动作速度 |
 | `kimodo.enabled` | `true` | Kimodo 动态动作；懒加载 worker（首次未命中缓存才拉模型，连续失败 3 次停用）；CPU 文本编码约需 ~16GB 内存 |
@@ -405,9 +406,11 @@ python tools\owner_chat_selftest.py # 主人输入框 OCR（39 项）
 - ✅ 显式「走路」动作：`⟦vrc:走路|秒⟧` → 走路步态 + `/input/Vertical` 前进（默认 2s，结束归零回姿态）
 - ✅ FBT 真机（2026-12-29）：`vr_calibrate.py` 自动校准成功（TrackingType=6）；站/坐/蹲/跪/躺切换均无报错，
   `lie` 的 HMD 已贴地（完整外观待观察端确认）
-- ✅ 真机自动行走（2026-12-29 在线主世界）：autopilot `forward`、`Vertical=0.6`、`walking=true`，
-  前后截图确认前进；TTC 14.9~21.4s（自由通道阈值 free_forward 实测校准为 0.45）
-- ⏳ 待真机：走廊 10 米长距离验收、走路全身外观观察端确认、状态过渡表预生成
+- ✅ 真机（2026-12-29 离线主世界，avatar/HUD 已加载）：`/axis Vertical` 2s 时
+  `VelocityMagnitude≈3.5~4.0`、截图 diff≈45.7、TTC 1.0~1.3；autopilot 中央被弹窗挡住时正确停，
+  侧边可走时原地转向（截图确认视角变化）；转向超时 2.5s 自动锁停
+- ⏳ 在线主世界：`launch.exe` 启动本轮卡在 EOS/世界下载加载画面（无 avatar、输入不生效），
+  走廊 10 米长距离验收待网络恢复；走路全身外观观察端确认、状态过渡表预生成待做
 
 ## 已知坑
 

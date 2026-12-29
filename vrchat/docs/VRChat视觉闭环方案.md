@@ -219,15 +219,16 @@ elif free.center > 0.6   → 前进 0.3s
 > `POST /autopilot {"enabled":true}` 才发 `/input/Vertical` / `/input/LookHorizontal`，
 > 感知过期/异常/关闭时归零）；真机走廊 10 米验收仍待跑。
 >
-> 2026-12-29 真机采样（VRChat 主世界，带错误弹窗遮挡）：`/axis` 原地右转/左转 0.8s 时
-> `lateral_bias` 从 -0.50 到 +0.31 响应正常；旋转期间地平线 `pitch_deg` 稳定在 -13.9°
-> （15 个采样无跳变）；`ttc` 为 null、`free.center` 一直 <0.16——弹窗挡路 + 前进被 UI 拦截。
+> 2026-12-29 真机采样（VRChat 离线主世界，已加载 avatar/HUD，`TrackingType=3`）：
+> - 手动 `/axis Vertical` 2s：OSCQuery `VelocityMagnitude≈3.5~4.0`、前后截图
+>   mean_abs_diff≈45.7、TTC 算出 1.0~1.3（朝错误弹窗逼近）——前进/光流闭环数据链真实有效；
+> - autopilot 在中央被弹窗挡住时正确 `stop`；`free` 判断可走时原地转向（截图视角确实变化）；
+>   新增转向超时锁：连续原地转向 2.5s 自动停并锁住，直到真的能前进或重新开启；
+> - 桌面模式主世界无清晰地平线时 `pitch_deg=null`。
 >
-> 2026-12-29 复测（`launch.exe` 在线主世界，无遮挡）：`/axis Vertical` 1.8s 时
-> `ttc` 稳定算出 14.9~21.4s（不再 null）、`free.center` 0.49~0.60；
-> 开启 autopilot 后 `action=forward`、`Vertical=0.6`、`walking=true`，前后截图
-> mean_abs_diff≈11.5（确实前进）；桌面模式主世界无清晰地平线时 `pitch_deg=null`。
-> 走廊 10 米长距离验收仍待跑。
+> 2026-12-29 说明：用 `launch.exe` 在线启动时本轮卡在 EOS/世界下载加载画面（无 avatar、
+> 输入不生效），加载画面上的“前后截图差”是传送门动画不是位移；在线主世界/走廊 10 米验收
+> 仍待网络恢复后再跑。
 
 ---
 

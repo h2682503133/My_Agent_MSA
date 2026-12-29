@@ -74,6 +74,7 @@ class AutopilotConfig:
     turn_speed: float = 0.5         # /input/LookHorizontal
     turn_sign: float = 1.0          # 正数 = 向右转（按真机方向可翻）
     stale_seconds: float = 0.8      # 感知超过这个时间没更新 → 停
+    max_turn_seconds: float = 2.5   # 连续原地转向超过这个时长 → 停（防原地转圈）
 
 
 @dataclass
@@ -383,6 +384,8 @@ class PilotConfig:
             turn_speed=float(au.get("turn_speed", self.autopilot.turn_speed)),
             turn_sign=float(au.get("turn_sign", self.autopilot.turn_sign)),
             stale_seconds=float(au.get("stale_seconds", self.autopilot.stale_seconds)),
+            max_turn_seconds=float(au.get("max_turn_seconds",
+                                          self.autopilot.max_turn_seconds)),
         )
 
     def _apply_env(self) -> None:

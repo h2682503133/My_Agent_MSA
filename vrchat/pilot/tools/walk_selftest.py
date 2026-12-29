@@ -130,6 +130,26 @@ try:
     ap.set_enabled(False)
     check("关闭触发 on_move(False)", moves and moves[-1] is False, moves)
     ap.stop()
+
+    # 连续原地转向超时 → 自动停（防止在纹理/开阔场景里一直转圈）
+    class CfgTurn(Cfg):
+        max_turn_seconds = 0.25
+    ap2 = Autopilot(cfg=CfgTurn(), perception_provider=lambda: {
+        "ts": time.time(), "ttc": None, "lateral_bias": 0.0,
+        "free": {"left": 0.9, "center": 0.0, "right": 0.1}})
+    ap2.start()
+    ap2.set_enabled(True)
+    time.sleep(0.2)
+    st = ap2.status()
+    check("转向中状态为 turn_free", st.get("action") == "turn_free", st)
+    time.sleep(0.35)
+    st = ap2.status()
+    check("连续转向超时后自动停并锁住",
+          st.get("action") == "stop"
+          and ("turn_timeout" in str(st.get("reason"))
+               or "turn_locked" in str(st.get("reason"))),
+          (st.get("action"), st.get("reason")))
+    ap2.stop()
 finally:
     osc.send = _orig_send
 
