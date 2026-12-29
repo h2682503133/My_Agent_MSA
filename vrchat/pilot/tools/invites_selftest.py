@@ -143,48 +143,67 @@ def test_notifications() -> None:
         {"id": "notif_req", "type": "requestInvite", "senderUserId": "usr_owner"},
         {"id": "notif_friend", "type": "friendRequest", "senderUserId": "usr_stranger"},
     ]
+    calls = {"invite": 0, "friend": 0}
+
+    def fake_invite(method, path, body):
+        calls["invite"] += 1
+        return (200, {})
+
+    def fake_friend(method, path, body):
+        calls["friend"] += 1
+        return (200, {})
+
+    # 新接口：GET /auth/user/notifications；requestInvite 用 POST /invite/{sender} 同意；
+    # friendRequest 用 PUT /auth/user/notifications/{id}/accept 同意。
     t = FakeTransport({
-        ("GET", "/notifications"): (200, notes),
-        ("POST", "/notifications/notif_inv/accept"): (200, {}),
-        ("POST", "/notifications/notif_req/accept"): (200, {}),
-        ("POST", "/notifications/notif_friend/accept"): (200, {}),
+        ("GET", "/auth/user/notifications"): (200, notes),
+        ("POST", "/invite/usr_owner"): fake_invite,
+        ("PUT", "/auth/user/notifications/notif_friend/accept"): fake_friend,
     })
-    p = InvitePoller(transport=t)
+    p = InvitePoller(transport=t, instance_provider=lambda: "wrld_x:123")
     n = p.poll_once()
-    check("默认只同意 invite + requestInvite", n == 2, (n, p.last_accepted))
+    check("默认同意 requestInvite（invite 无接受入口只记录）",
+          n == 1 and calls["invite"] == 1, (n, p.last_accepted, p.last_error))
     check("好友申请不动（交给人）",
           all(x["type"] != "friendRequest" for x in p.last_accepted), p.last_accepted)
     check("重复轮询不重复同意", p.poll_once() == 0, p.accepted)
 
     # 允许同意好友申请时也能同意
     t2 = FakeTransport({
-        ("GET", "/notifications"): (200, [notes[2]]),
-        ("POST", "/notifications/notif_friend/accept"): (200, {}),
+        ("GET", "/auth/user/notifications"): (200, [notes[2]]),
+        ("PUT", "/auth/user/notifications/notif_friend/accept"): fake_friend,
     })
     p2 = InvitePoller(transport=t2, accept_kinds=("friendRequest",))
-    check("显式允许时能同意好友申请", p2.poll_once() == 1, p2.last_accepted)
+    check("显式允许时能同意好友申请", p2.poll_once() == 1 and calls["friend"] == 1,
+          p2.last_accepted)
 
-    # POST 失败回退 PUT
-    calls = {"put": 0}
-
-    def put_accept(method, path, body):
-        calls["put"] += 1
-        return (200, {})
-
-    t3 = FakeTransport({
-        ("GET", "/notifications"): (200, [notes[0]]),
-        ("POST", "/notifications/notif_inv/accept"): (404, {}),
-        ("PUT", "/notifications/notif_inv/accept"): put_accept,
+    # 只同意主人的 requestInvite
+    t_owner = FakeTransport({
+        ("GET", "/auth/user/notifications"): (200, [notes[1]]),
+        ("POST", "/invite/usr_owner"): fake_invite,
     })
-    p3 = InvitePoller(transport=t3)
-    check("POST 404 时回退 PUT 并成功",
-          p3.poll_once() == 1 and calls["put"] == 1, (p3.accepted, p3.last_error))
+    p_owner = InvitePoller(transport=t_owner, owner_only=True,
+                           owner_resolver=lambda: ("owner", "usr_owner"),
+                           instance_provider=lambda: "wrld_x:123")
+    check("主人 requestInvite 同意", p_owner.poll_once() == 1, p_owner.last_error)
 
-    # 全部失败
-    t4 = FakeTransport({("GET", "/notifications"): (200, [notes[0]])})
-    p4 = InvitePoller(transport=t4)
-    check("两种方法都失败 → 不计数、记错误",
-          p4.poll_once() == 0 and p4.accepted == 0 and "accept_failed" in p4.last_error,
+    t_stranger = FakeTransport({
+        ("GET", "/auth/user/notifications"): (
+            200, [{"id": "n2", "type": "requestInvite", "senderUserId": "usr_other"}]),
+    })
+    p_stranger = InvitePoller(transport=t_stranger, owner_only=True,
+                              owner_resolver=lambda: ("owner", "usr_owner"),
+                              instance_provider=lambda: "wrld_x:123")
+    check("非主人 requestInvite 忽略", p_stranger.poll_once() == 0, p_stranger.last_accepted)
+
+    # 同意失败：不计数、记错误、不标记 seen（下一轮会重试）
+    t4 = FakeTransport({
+        ("GET", "/auth/user/notifications"): (200, [notes[1]]),
+        ("POST", "/invite/usr_owner"): (404, {}),
+    })
+    p4 = InvitePoller(transport=t4, instance_provider=lambda: "wrld_x:123")
+    check("同意失败 → 不计数、记错误",
+          p4.poll_once() == 0 and p4.accepted == 0 and "invite_failed" in p4.last_error,
           p4.last_error)
 
 

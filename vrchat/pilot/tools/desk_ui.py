@@ -40,13 +40,25 @@ SHOT = Path(os.environ.get("TEMP", ".")) / "pilot-test" / "desk_shot.jpg"
 MOUSE_DX, MOUSE_DY = -10, -40
 
 
-def vrc_window():
-    r = subprocess.run(
-        ["powershell", "-NoProfile", "-Command",
-         "(Get-Process VRChat -EA 0|Select-Object -First 1).Id"],
-        capture_output=True, text=True,
-    )
-    pid = r.stdout.strip()
+def vrc_window(pid: int = 0):
+    """选 VRChat 窗口：优先选监听 VRC_OSC_PORT 的那个进程（9010=AI侧，9000=主人的）。
+
+    两只 VRChat 同时跑时，按端口认进程才不会切错号。
+    """
+    if not pid:
+        port = int(os.environ.get("VRC_OSC_PORT") or 9010)
+        try:
+            pid = win32.find_osc_owner_pid(port) or 0
+        except Exception:
+            pid = 0
+    if not pid:
+        r = subprocess.run(
+            ["powershell", "-NoProfile", "-Command",
+             "(Get-Process VRChat -EA 0|Select-Object -First 1).Id"],
+            capture_output=True, text=True,
+        )
+        raw = r.stdout.strip()
+        pid = int(raw) if raw.isdigit() else 0
     if not pid:
         raise SystemExit("VRChat 没在运行")
     win32.ensure_dpi_aware()
@@ -100,8 +112,13 @@ def shot(w=None, path: Path | None = None) -> Path:
     return p
 
 
-def menu(port: int = 9010) -> None:
-    """用 OSC 开关主菜单（桌面模式和 VR 都有效）。"""
+def menu(port: int = 0) -> None:
+    """用 OSC 开关主菜单（桌面模式和 VR 都有效）。
+
+    端口优先级：参数 > 环境变量 VRC_OSC_PORT > 9010。
+    桌面实例默认监听 9000（不带 --osc 启动时），AI 实例才是 9010。
+    """
+    port = int(port or os.environ.get("VRC_OSC_PORT") or 9010)
     osc.send("/input/QuickMenuToggleRight", 1, host="127.0.0.1", port=port)
     time.sleep(0.5)
     osc.send("/input/QuickMenuToggleRight", 0, host="127.0.0.1", port=port)

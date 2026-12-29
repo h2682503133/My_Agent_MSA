@@ -17,6 +17,7 @@ VRChat 侧的地址：
 from __future__ import annotations
 
 import json
+import math
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -44,6 +45,8 @@ ALIASES = {
     "right_knee": ("right_knee", "r_knee", "knee_r", "RightLeg", "right_shin"),
     "left_elbow": ("left_elbow", "l_elbow", "elbow_l", "LeftForeArm"),
     "right_elbow": ("right_elbow", "r_elbow", "elbow_r", "RightForeArm"),
+    "left_hand": ("left_hand", "LeftHand", "hand_l"),
+    "right_hand": ("right_hand", "RightHand", "hand_r"),
 }
 
 
@@ -52,6 +55,7 @@ class Motion:
     positions: np.ndarray                 # (T, J, 3)
     rotations: np.ndarray | None = None   # (T, J, 3) 度
     joints: list[str] = field(default_factory=list)
+    quats: np.ndarray | None = None       # (T, J, 4) 四元数 (w,x,y,z)
 
     @property
     def frames(self) -> int:
@@ -75,18 +79,39 @@ def load_motion(path: str | Path) -> Motion:
         data = np.load(p, allow_pickle=False)
         positions = np.asarray(data["positions"], dtype=np.float32)
         rotations = np.asarray(data["rotations"], dtype=np.float32) if "rotations" in data else None
+        quats = np.asarray(data["quats"], dtype=np.float32) if "quats" in data else None
         joints = [str(x) for x in data["joints"]] if "joints" in data else []
     elif p.suffix.lower() == ".json":
         raw = json.loads(p.read_text(encoding="utf-8"))
         positions = np.asarray(raw["positions"], dtype=np.float32)
         rotations = np.asarray(raw["rotations"], dtype=np.float32) if raw.get("rotations") else None
+        quats = np.asarray(raw["quats"], dtype=np.float32) if raw.get("quats") else None
         joints = [str(x) for x in raw.get("joints", [])]
     else:
         raise ValueError(f"不支持的格式: {p.suffix}（用 .npz 或 .json）")
 
     if positions.ndim != 3 or positions.shape[2] != 3:
         raise ValueError(f"positions 形状应为 (T, J, 3)，实际 {positions.shape}")
-    return Motion(positions=positions, rotations=rotations, joints=joints)
+    return Motion(positions=positions, rotations=rotations, joints=joints, quats=quats)
+
+
+def quat_to_euler(q) -> tuple[float, float, float]:
+    """四元数 (w,x,y,z) → (yaw, pitch, roll) 度，顺序 Y→X→Z（与 pose_sink.euler_to_quat 一致）。"""
+    w, x, y, z = (float(v) for v in q)
+    n = (w * w + x * x + y * y + z * z) ** 0.5
+    if n <= 0:
+        return (0.0, 0.0, 0.0)
+    w, x, y, z = w / n, x / n, y / n, z / n
+    # R = Ry(yaw) Rx(pitch) Rz(roll)
+    r02 = 2.0 * (x * z + w * y)
+    r12 = 2.0 * (y * z - w * x)
+    r22 = 1.0 - 2.0 * (x * x + y * y)
+    r10 = 2.0 * (x * y + w * z)
+    r11 = 1.0 - 2.0 * (x * x + z * z)
+    pitch = math.asin(max(-1.0, min(1.0, -r12)))
+    yaw = math.atan2(r02, r22)
+    roll = math.atan2(r10, r11)
+    return (math.degrees(yaw), math.degrees(pitch), math.degrees(roll))
 
 
 def build_tracker_frames(motion: Motion, tracker_map: dict[str, int] | None = None,

@@ -178,10 +178,12 @@ AI   = find_osc_owner_pid(9000)          先启动 AI，它才抢得到 9000（�
 ✅ P4  面板迁移：面板只剩启动器（2026-12-13）
 ✅ 聊天输入 OCR（/chat，Windows.Media.Ocr）
 ✅ chatbox 出口搬到 pilot（/chatbox + 拉取 /replies，含 144 字拆分与 1.5s 限流）
-⏳ P2  离线视觉校准（真实截图跑四指标）
-⏳ P3  保守闭环（TTC→停、横向→小转，默认关）
-⏳ P5  抓图与 vision 解耦、丢过期帧（push 仍阻塞抓帧线程）
-⏳ S1  骨骼动作：lie 姿态卡在 tracker 旋转不生效
+✅ P5  视觉后台循环 VisionWorker + push 独立线程丢过期帧（2026-12-29）
+✅ P3  保守闭环 autopilot（TTC→停 / 横向→小转 / freespace→前进，默认关，POST /autopilot）
+✅ 姿态切换平滑过渡（actions.transition_seconds，默认 0.35s）
+✅ Kimodo 生产者队列 + 常驻 worker（失败指数退避；受宿主机内存/显存限制）
+⏳ P2  真实场景离线视觉校准（工具已就绪，待真机截图跑指标）
+⏳ S1  骨骼动作：lie 姿态待 VR+FBT 真机复验
 ```
 
 自测：

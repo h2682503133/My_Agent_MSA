@@ -63,6 +63,20 @@ class VisionConfig:
 
 
 @dataclass
+class AutopilotConfig:
+    """P3 保守视觉闭环。默认关闭，必须显式开启才会发 /input 轴。"""
+    enabled: bool = False
+    tick_hz: float = 10.0
+    ttc_stop: float = 1.2           # TTC 小于它 → 停
+    lateral_turn: float = 0.3       # |lateral_bias| 大于它 → 原地小转
+    free_forward: float = 0.6       # free.center 大于等于它 → 前进
+    forward_speed: float = 0.6      # /input/Vertical
+    turn_speed: float = 0.5         # /input/LookHorizontal
+    turn_sign: float = 1.0          # 正数 = 向右转（按真机方向可翻）
+    stale_seconds: float = 0.8      # 感知超过这个时间没更新 → 停
+
+
+@dataclass
 class TrackingConfig:
     enabled: bool = False   # 只有显式开启才允许发 /tracking/trackers/*
 
@@ -131,6 +145,22 @@ class ActionsConfig:
     head_seconds: float = 0.8        # 点头/摇头这类"做一下就回正"的保持时长
     default_posture: str = "stand"
     scale: float = 1.0               # 整体身高缩放：states.json 的坐标一律乘这个数
+    transition_seconds: float = 0.35  # 姿态切换平滑过渡时长（0=瞬切）
+
+
+@dataclass
+class KimodoConfig:
+    """Kimodo 在线动作生成（生产者线程）。
+
+    路径留空则用 kimodo_gen.py 里的默认值（D:\\DuanKou\\tools\\kimodo\\...）。
+    """
+    enabled: bool = True
+    python: str = ""
+    workdir: str = ""
+    out_dir: str = ""
+    hf_home: str = ""
+    text_encoders: str = ""
+    motions_dir: str = ""
 
 
 @dataclass
@@ -145,6 +175,8 @@ class InvitesConfig:
     accept_friend_request: bool = False   # 加好友默认交给人
     secret_path: str = ""
     session_path: str = ""                # 登录 session 缓存（默认 .vrc_session.json）
+    owner_only: bool = True               # 只同意主人的 requestInvite（主人 id 自动识别）
+    owner_port: int = 0                   # 主人那只 VRChat 的 OSC 端口；0=用 osc.owner_port
 
 
 @dataclass
@@ -173,12 +205,14 @@ class PilotConfig:
     osc: OscConfig = field(default_factory=OscConfig)
     channel: ChannelConfig = field(default_factory=ChannelConfig)
     vision: VisionConfig = field(default_factory=VisionConfig)
+    autopilot: AutopilotConfig = field(default_factory=AutopilotConfig)
     tracking: TrackingConfig = field(default_factory=TrackingConfig)
     glassvr: GlassVrConfig = field(default_factory=GlassVrConfig)
     emote: EmoteConfig = field(default_factory=EmoteConfig)
     chatbox: ChatboxConfig = field(default_factory=ChatboxConfig)
     chat_input: ChatInputConfig = field(default_factory=ChatInputConfig)
     actions: ActionsConfig = field(default_factory=ActionsConfig)
+    kimodo: KimodoConfig = field(default_factory=KimodoConfig)
     invites: InvitesConfig = field(default_factory=InvitesConfig)
     avatar: AvatarConfig = field(default_factory=AvatarConfig)
 
@@ -287,6 +321,18 @@ class PilotConfig:
             head_seconds=float(ac.get("head_seconds", self.actions.head_seconds)),
             default_posture=str(ac.get("default_posture", self.actions.default_posture)),
             scale=float(ac.get("scale", self.actions.scale)),
+            transition_seconds=float(ac.get("transition_seconds",
+                                            self.actions.transition_seconds)),
+        )
+        km = raw.get("kimodo") or {}
+        self.kimodo = KimodoConfig(
+            enabled=bool(km.get("enabled", self.kimodo.enabled)),
+            python=str(km.get("python", self.kimodo.python) or ""),
+            workdir=str(km.get("workdir", self.kimodo.workdir) or ""),
+            out_dir=str(km.get("out_dir", self.kimodo.out_dir) or ""),
+            hf_home=str(km.get("hf_home", self.kimodo.hf_home) or ""),
+            text_encoders=str(km.get("text_encoders", self.kimodo.text_encoders) or ""),
+            motions_dir=str(km.get("motions_dir", self.kimodo.motions_dir) or ""),
         )
         iv = raw.get("invites") or {}
         self.invites = InvitesConfig(
@@ -296,6 +342,8 @@ class PilotConfig:
                                              self.invites.accept_friend_request)),
             secret_path=str(iv.get("secret_path", self.invites.secret_path) or ""),
             session_path=str(iv.get("session_path", self.invites.session_path) or ""),
+            owner_only=bool(iv.get("owner_only", self.invites.owner_only)),
+            owner_port=int(iv.get("owner_port", self.invites.owner_port) or 0),
         )
         av = raw.get("avatar") or {}
         self.avatar = AvatarConfig(
@@ -315,6 +363,18 @@ class PilotConfig:
             height=int(v.get("height", self.vision.height)),
             vfov_deg=float(v.get("vfov_deg", self.vision.vfov_deg)),
             providers=providers,
+        )
+        au = raw.get("autopilot") or {}
+        self.autopilot = AutopilotConfig(
+            enabled=bool(au.get("enabled", self.autopilot.enabled)),
+            tick_hz=float(au.get("tick_hz", self.autopilot.tick_hz)),
+            ttc_stop=float(au.get("ttc_stop", self.autopilot.ttc_stop)),
+            lateral_turn=float(au.get("lateral_turn", self.autopilot.lateral_turn)),
+            free_forward=float(au.get("free_forward", self.autopilot.free_forward)),
+            forward_speed=float(au.get("forward_speed", self.autopilot.forward_speed)),
+            turn_speed=float(au.get("turn_speed", self.autopilot.turn_speed)),
+            turn_sign=float(au.get("turn_sign", self.autopilot.turn_sign)),
+            stale_seconds=float(au.get("stale_seconds", self.autopilot.stale_seconds)),
         )
 
     def _apply_env(self) -> None:

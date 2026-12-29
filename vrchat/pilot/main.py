@@ -38,6 +38,8 @@ class Context:
     actions: object | None = None
     invites: object | None = None
     avatar: object | None = None
+    vision_worker: object | None = None
+    autopilot: object | None = None
 
     def start_motion(self, path: str, fps: float, loop: bool, root_offset) -> dict:
         """启动一段骨骼动画播放（后台线程，HTTP 立即返回）。"""
@@ -312,13 +314,36 @@ def main(argv: list[str] | None = None) -> int:
     actions = None
     if cfg.actions.enabled and poses is not None:
         from pilot.actions import ActionRunner
+        from pilot import kimodo_gen
+
+        kg = None
+        km = getattr(cfg, "kimodo", None)
+        if km is not None and getattr(km, "enabled", False):
+            kg = kimodo_gen.KimodoGenerator(
+                python=getattr(km, "python", ""),
+                workdir=getattr(km, "workdir", ""),
+                out_dir=getattr(km, "out_dir", ""),
+                hf_home=getattr(km, "hf_home", ""),
+                text_encoders=getattr(km, "text_encoders", ""),
+                motions_dir=getattr(km, "motions_dir", "") or None,
+                on_log=_log,
+            )
+            kg._on_ready = lambda job: actions.on_kimodo_ready(job) if actions else None
+            if kg.start():
+                _log("Kimodo 生成器：已启动（生产者线程）")
+            else:
+                _log(f"Kimodo 生成器：不可用（{kg.last_error}）")
 
         actions = ActionRunner(poses=poses, controllers=controllers,
                                head_seconds=cfg.actions.head_seconds,
                                default_posture=cfg.actions.default_posture,
                                scale=cfg.actions.scale,
+                               transition_seconds=cfg.actions.transition_seconds,
+                               kimodo=kg,
                                on_log=_log)
         actions.start()
+        if kg is not None:
+            kg._on_ready = actions.on_kimodo_ready
         # 启动就把默认姿态摆上（PoseSink 默认只喂 3 个 tracker，胸/膝/肘会缺数据 → 姿态歪）
         boot = actions.apply_posture(cfg.actions.default_posture)
         if boot.get("ok"):
@@ -379,10 +404,27 @@ def main(argv: list[str] | None = None) -> int:
                 kinds = ("invite", "requestInvite")
                 if cfg.invites.accept_friend_request:
                     kinds = kinds + ("friendRequest",)
+                from pilot import owner as owner_mod
+
+                _owner_port = cfg.invites.owner_port or cfg.osc.owner_port
+
+                def _owner_account():
+                    return owner_mod.owner_account(_owner_port)
+
+                def _current_instance():
+                    try:
+                        _pid = win32.find_osc_owner_pid(cfg.osc.port)
+                        return owner_mod.location_for_pid(_pid)
+                    except Exception:  # noqa: BLE001
+                        return ""
+
                 invites = InvitePoller(accept_kinds=kinds, interval=cfg.invites.interval,
                                        transport=Transport(
                                            cookie_path=cfg.invites.session_path or
                                            ".vrc_session.json"),
+                                       instance_provider=_current_instance,
+                                       owner_resolver=_owner_account,
+                                       owner_only=cfg.invites.owner_only,
                                        on_log=_log)
                 if invites.start(creds):
                     _log(f"邀请同意：已登录 {invites.user.get('displayName', '?')}，"
@@ -402,6 +444,30 @@ def main(argv: list[str] | None = None) -> int:
                   owner_frames=owner_frames, owner_chat=owner_poller, actions=actions,
                   invites=invites, avatar=avatar)
     frames.start()
+
+    # P5：视觉后台循环（与抓帧/推送解耦；/vision 直接读缓存）
+    if aggregator is not None and not args.print_perception:
+        from pilot.vision_worker import VisionWorker
+
+        ctx.vision_worker = VisionWorker(frames, aggregator, fps=cfg.vision.fps, on_log=_log)
+        ctx.vision_worker.start()
+        _log(f"视觉循环：后台 {cfg.vision.fps:.0f} fps（抓帧/推送解耦）")
+
+    # P3：保守闭环（默认关；POST /autopilot 才真正发轴）
+    if not args.print_perception:
+        from pilot.autopilot import Autopilot
+
+        def _perception_provider():
+            return ctx.vision_worker.latest() if ctx.vision_worker is not None else None
+
+        ctx.autopilot = Autopilot(cfg=cfg.autopilot,
+                                  perception_provider=_perception_provider,
+                                  osc_host=cfg.osc.host, osc_port=cfg.osc.port,
+                                  on_log=_log)
+        ctx.autopilot.start()
+        _log(f"自动行走：{'ON' if cfg.autopilot.enabled else 'OFF（默认关闭）'} "
+             f"ttc_stop={cfg.autopilot.ttc_stop} lateral_turn={cfg.autopilot.lateral_turn} "
+             f"free_forward={cfg.autopilot.free_forward}")
 
     try:
         if args.print_perception:
@@ -425,6 +491,10 @@ def main(argv: list[str] | None = None) -> int:
         print("bye", flush=True)
         return 0
     finally:
+        if ctx.autopilot is not None:
+            ctx.autopilot.stop()
+        if ctx.vision_worker is not None:
+            ctx.vision_worker.stop()
         frames.stop()
         if owner_poller is not None:
             owner_poller.stop()

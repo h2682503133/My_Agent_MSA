@@ -103,13 +103,18 @@ class ActionRunner:
                  default_posture: str = "stand",
                  head_seconds: float = 0.8,
                  scale: float = 1.0,
+                 transition_seconds: float = 0.0,
+                 kimodo=None,
                  on_log=None) -> None:
         self.poses = poses
         self.controllers = controllers
+        self.kimodo = kimodo
         self.states_path = Path(states_path)
         self.motions_dir = Path(motions_dir)
         self.default_posture = default_posture
         self.head_seconds = head_seconds
+        # 姿态切换过渡时长（0=瞬切；主程序从 pilot.json actions.transition_seconds 传入）
+        self.transition_seconds = max(0.0, min(2.0, float(transition_seconds or 0.0)))
         # 整体身高缩放：states.json 里的是"标准身材"，乘这个数就能整体变高/变矮
         self.scale = max(0.5, min(2.0, float(scale or 1.0)))
         self._log = on_log
@@ -156,6 +161,18 @@ class ActionRunner:
             spec = resolve(action, degrees)
             spec["action"] = action
             spec["seconds"] = float(getattr(seg, "seconds", 0.0) or 0.0)
+
+            # 没有现成规则命中、但句子被分到 kimodo 通道 → 交给生成器
+            if spec["kind"] == "unsupported" and getattr(seg, "channel", "") == "kimodo":
+                if self.kimodo is not None:
+                    res = self.kimodo.request(action, spec["seconds"] or 5.0)
+                    if res.get("ok"):
+                        if res.get("cached"):
+                            self._enqueue_motion(action, res["filename"], spec["seconds"])
+                        count += 1
+                        continue
+                    self.last_error = res.get("error", "kimodo_failed")
+                # 没有生成器：退回 unsupported
             if spec["kind"] == "unsupported":
                 self.unsupported += 1
                 self._say(f"[action] 认不出，跳过：{action}")
@@ -167,12 +184,33 @@ class ActionRunner:
                 self.last_error = "queue_full"
         return count
 
+    def _enqueue_motion(self, action: str, filename: str, seconds: float = 0.0) -> None:
+        spec = {"kind": "motion", "target": filename, "action": action, "seconds": seconds}
+        try:
+            self._q.put_nowait(spec)
+        except queue.Full:
+            self.last_error = "queue_full"
+
+    def on_kimodo_ready(self, job: dict) -> None:
+        """Kimodo 生成完成回调：把播放 spec 塞回队列（direct 段早已播完）。"""
+        self._enqueue_motion(job.get("action", ""), job.get("filename", ""),
+                             float(job.get("seconds", 0.0) or 0.0))
+
     def run_now(self, action: str, degrees: float = 0.0) -> dict:
         """同步执行一个动作（调试 / POST /actions/run 用）。"""
         spec = resolve(action, degrees)
         spec["action"] = action
         spec["seconds"] = 0.0
         if spec["kind"] == "unsupported":
+            # 没有现成规则：交给 Kimodo 在线生成（异步，生成完自动播放）
+            if self.kimodo is not None:
+                res = self.kimodo.request(action, 5.0)
+                if res.get("ok"):
+                    if res.get("cached"):
+                        self._enqueue_motion(action, res["filename"], 5.0)
+                    return {"ok": True, "kind": "kimodo", "target": res["filename"],
+                            "cached": bool(res.get("cached")), "action": action}
+                self.last_error = res.get("error", "kimodo_failed")
             self.unsupported += 1
             return {"ok": False, "error": "unsupported", "action": action}
         self._execute(spec)
@@ -203,6 +241,7 @@ class ActionRunner:
             "last_action": self.last_action,
             "last_error": self.last_error,
             "states": list(self.states),
+            "kimodo": self.kimodo.status() if self.kimodo is not None else None,
             "posture_rules": {s: list(k) for k, s in POSTURE_RULES},
             "motion_rules": {f: list(k) for k, f in MOTION_RULES},
         }
@@ -221,11 +260,46 @@ class ActionRunner:
             self._play_motion(spec["target"])
         self.done += 1
 
-    def _apply_posture(self, name: str) -> None:
-        state = self.states.get(name)
-        if not state:
-            self.last_error = f"no_such_state: {name}"
-            return
+    @staticmethod
+    def _blend_states(a: dict, b: dict, t: float) -> dict:
+        """两个姿态的线性过渡（位置与角度都按 t∈[0,1] 插值）。"""
+        def lerp(x, y):
+            if x is None or y is None:
+                return y if y is not None else x
+            return float(x) + (float(y) - float(x)) * t
+
+        out: dict = {}
+        ah, bh = a.get("hmd") or {}, b.get("hmd") or {}
+        out["hmd"] = {
+            "pos": [lerp(x, y) for x, y in zip(ah.get("pos") or [0, 0, 0], bh.get("pos") or [0, 0, 0])],
+            "yaw": lerp(ah.get("yaw", 0.0), bh.get("yaw", 0.0)),
+            "pitch": lerp(ah.get("pitch", 0.0), bh.get("pitch", 0.0)),
+            "roll": lerp(ah.get("roll", 0.0), bh.get("roll", 0.0)),
+        }
+        at, bt = a.get("trackers") or {}, b.get("trackers") or {}
+        out["trackers"] = {}
+        for key in set(at) | set(bt):
+            pa, pb = at.get(key) or [0, 0, 0], bt.get(key) or [0, 0, 0]
+            out["trackers"][key] = [lerp(x, y) for x, y in zip(pa, pb)]
+        ar, br = a.get("rotations") or {}, b.get("rotations") or {}
+        out["rotations"] = {}
+        for key in set(ar) | set(br):
+            ra, rb = ar.get(key) or [0, 0, 0], br.get(key) or [0, 0, 0]
+            out["rotations"][key] = [lerp(x, y) for x, y in zip(ra, rb)]
+        ac, bc = a.get("controllers") or {}, b.get("controllers") or {}
+        out["controllers"] = {}
+        for side in set(ac) | set(bc):
+            ca, cb = ac.get(side) or {}, bc.get(side) or {}
+            out["controllers"][side] = {
+                "pos": [lerp(x, y) for x, y in zip(ca.get("pos") or [0, 0, 0],
+                                                   cb.get("pos") or [0, 0, 0])],
+                "yaw": lerp(ca.get("yaw", 0.0), cb.get("yaw", 0.0)),
+                "pitch": lerp(ca.get("pitch", 0.0), cb.get("pitch", 0.0)),
+                "roll": lerp(ca.get("roll", 0.0), cb.get("roll", 0.0)),
+            }
+        return out
+
+    def _apply_state(self, state: dict, name: str = "") -> None:
         k = self.scale
         if self.poses is not None:
             hmd = state.get("hmd") or {}
@@ -247,9 +321,25 @@ class ActionRunner:
                                               conf.get("pitch"), conf.get("roll"))
                 except Exception as exc:  # noqa: BLE001
                     self.last_error = f"controller_pose_failed: {exc}"
-        with self._lock:
-            self.current_posture = name
-        self._say(f"[action] 姿态 → {name}")
+        if name:
+            with self._lock:
+                self.current_posture = name
+
+    def _apply_posture(self, name: str) -> None:
+        state = self.states.get(name)
+        if not state:
+            self.last_error = f"no_such_state: {name}"
+            return
+        prev = self.states.get(self.current_posture) if self.current_posture else None
+        trans = float(getattr(self, "transition_seconds", 0.0) or 0.0)
+        if prev is not None and self.current_posture != name and trans > 0:
+            steps = max(1, int(round(trans * 30.0)))
+            for i in range(1, steps + 1):
+                t = i / steps
+                self._apply_state(self._blend_states(prev, state, t))
+                time.sleep(1.0 / 30.0)
+        self._apply_state(state, name=name)
+        self._say(f"[action] 姿态 → {name}" + (f"（过渡 {trans:.2f}s）" if prev is not None and trans > 0 else ""))
 
     def _head(self, spec: dict) -> None:
         axis = spec["axis"]
@@ -274,13 +364,42 @@ class ActionRunner:
             self.last_error = "motion_no_trackers"
             return
         total = motion.frames
-        self._say(f"[action] 播放 {filename}（{total} 帧，scale={self.scale}）")
+        # 双手（控制器）也要跟着动画走：之前只播 8 个 tracker，手停在 T-pose
+        hand_idx: dict[str, int] = {}
+        if self.controllers is not None:
+            for side, role in (("left", "left_hand"), ("right", "right_hand")):
+                j = motion.index_of(role)
+                if j is not None:
+                    hand_idx[side] = j
+        # tracker 旋转（quats 存在时）
+        rot_idx: dict[int, int] = {}
+        if motion.quats is not None:
+            for role, ti in POSE_INDEX.items():
+                j = motion.index_of(role)
+                if j is not None:
+                    rot_idx[int(ti)] = j
+        self._say(f"[action] 播放 {filename}（{total} 帧，scale={self.scale}"
+                  f"{'，含双手' if hand_idx else ''}{'，含旋转' if rot_idx else ''}）")
         k = self.scale
         t0 = time.perf_counter()
         for i in range(total):
+            rots = {}
+            if rot_idx and motion.quats is not None:
+                rots = {ti: tuple(float(v) for v in motion.quats[i, j]) for ti, j in rot_idx.items()}
             self.poses.set_trackers({idx: (float(traj[i][0]) * k, float(traj[i][1]) * k,
                                            float(traj[i][2]) * k)
-                                     for idx, traj in frames.items()})
+                                     for idx, traj in frames.items()}, rots or None)
+            if hand_idx and self.controllers is not None:
+                for side, j in hand_idx.items():
+                    p = motion.positions[i, j]
+                    ypr = motion_mod.quat_to_euler(motion.quats[i, j]) if motion.quats is not None else None
+                    if ypr:
+                        self.controllers.set_pose(side, [float(p[0]) * k, float(p[1]) * k,
+                                                         float(p[2]) * k],
+                                                  yaw=ypr[0], pitch=ypr[1], roll=ypr[2])
+                    else:
+                        self.controllers.set_pose(side, [float(p[0]) * k, float(p[1]) * k,
+                                                         float(p[2]) * k])
             target = t0 + (i + 1) / 30.0
             delta = target - time.perf_counter()
             if delta > 0:

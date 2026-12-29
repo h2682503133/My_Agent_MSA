@@ -515,15 +515,33 @@ POST /emote {"id": 3}
 开着 FBT 时 VRChat 的内置 emote 身体动画会被 tracker 覆盖（基本看不见），
 所以 emote 只作为降级路线（关掉 tracker 时才用）。
 
-### 12.7 还没做的
+### 12.7 已做 / 还没做
 
+已实现（2026-12-15）：
 ```
-□ 生产者-消费者队列：Kimodo 线程写队列，播放线程按序读，队列空才等
+✅ 生产者-消费者队列：Kimodo 线程写队列，播放线程按序读（direct 段先播，Kimodo 段追）
+   pilot/kimodo_gen.py   KimodoGenerator：后台线程跑生成+转换，结果回调塞回 ActionRunner 队列
+   actions.py            submit() 里 channel=='kimodo' 且无现成规则的段 → 交给生成器
+   main.py               构造生成器并挂到 ActionRunner；pilot.json 的 kimodo 段可关
+   缓存                   motions/kimodo_<sha1>.npz，同一句 prompts+duration 直接复用
+```
+
+还没做：
+```
 □ 状态转移表预生成（6 状态 → 30 段固定片段，0 延迟播放）
 □ 接缝约束验证（末帧钉住后仍有约 26 cm 平均误差，四肢钉不牢）
 □ 走路：视觉闭环（freespace 判"能不能走" + 步幅推算位移 + 动髋）
 □ 世界位移归属：已确认由髋（waist tracker）驱动，HMD 只是"头"
 □ 焦距标定（用木桩或镜子走一次 /look/calibrate）
+```
+
+2026-12-29 补记：
+```
+✅ 姿态切换平滑过渡：actions.transition_seconds（默认 0.35s，线性插值，非预生成表）
+✅ 保守自动行走：pilot/autopilot.py（TTC→停 / 横向→小转 / freespace→前进，默认关）
+✅ 视觉后台循环 + 抓帧/推送解耦：pilot/vision_worker.py + frames.py push 线程丢过期帧
+✅ Kimodo 常驻 worker 失败改指数退避（宿主机内存/显存紧张时不再每 2 秒重拉）
+⏳ 状态转移仍偏"插值"；走路步幅/动髋、走路视觉闭环、预生成过渡表待做
 ```
 
 > 建议保留：状态库只是"锚点"，任意片段的**实际首帧**可登记成"动态状态"
@@ -560,6 +578,11 @@ POST /emote {"id": 3}
 
 之前误判过"脚转了"：那次同时发送了位置，是位置变化造成的错觉。
 
+> **2026-12-14 更正**：旋转并非"不生效"，而是**当时 FBT 没校准**（`TrackingType=3`）。
+> 校准成功后（`TrackingType=6`）tracker 旋转是会被采信的——胸 tracker 的扭转能带动躯干，
+> 但受 `FBT Spine Mode`（默认 Lock Hip）限制，脊柱前倾（鞠躬）幅度有限。
+> 详情见 `docs/VRChat菜单瞄准与FBT启用实测.md`。
+
 ### 13.3 新增工具
 
 ```
@@ -586,7 +609,7 @@ API 发邀请注意：`instanceId` 必须是 `wrld_xxx:instance~private(usr_xxx)
 
 ### 13.5 待办
 
-- [ ] lie：需要先解决 tracker 旋转不通（抓包确认 GlassVR 驱动是否转发 rot；或自写 tracker 驱动）
-- [ ] Kimodo 队列/多段流水线
+- [x] ~~lie~~：2026-12-15 复查，需要先解决 tracker 旋转不通；现已确认**校准后旋转可用**（TrackingType 3→6），lie 可以重新验证
+- [x] ~~Kimodo 队列/多段流水线~~：2026-12-15 已实现（`pilot/kimodo_gen.py` 生产者线程 + `actions.py` 回调入队）
 - [ ] 走路位移闭环（步幅推 hip + freespace 检测）
 - [ ] 状态过渡表（6 状态两两过渡预生成）

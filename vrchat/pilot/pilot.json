@@ -43,6 +43,17 @@
       "enabled": true
     }
   },
+  "autopilot": {
+    "enabled": false,
+    "tick_hz": 10.0,
+    "ttc_stop": 1.2,
+    "lateral_turn": 0.3,
+    "free_forward": 0.6,
+    "forward_speed": 0.6,
+    "turn_speed": 0.5,
+    "turn_sign": 1.0,
+    "stale_seconds": 0.8
+  },
   "tracking": {
     "enabled": false
   },
@@ -99,14 +110,17 @@
     "enabled": true,
     "head_seconds": 0.8,
     "default_posture": "stand",
-    "scale": 1.0
+    "scale": 1.0,
+    "transition_seconds": 0.35
   },
   "invites": {
     "enabled": false,
     "interval": 10.0,
     "accept_friend_request": false,
     "secret_path": "",
-    "session_path": ""
+    "session_path": "",
+    "owner_only": true,
+    "owner_port": 0
   },
   "avatar": {
     "height": 1.68,
@@ -116,5 +130,14 @@
   "emote": {
     "enabled": false,
     "address": "/avatar/parameters/VRCEmote"
+  },
+  "kimodo": {
+    "enabled": true,
+    "python": "",
+    "workdir": "",
+    "out_dir": "",
+    "hf_home": "",
+    "text_encoders": "",
+    "motions_dir": ""
   }
 }

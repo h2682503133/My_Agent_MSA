@@ -171,6 +171,13 @@ class InvitePoller:
     accept_kinds: tuple = ("invite", "requestInvite")
     interval: float = 10.0
     on_log: object = None
+    # 自动「同意申请」需要：当前实例串 + 主人是谁（都不写死）
+    instance_provider: object = None   # () -> 当前实例串 wrld_xxx:inst~...
+    owner_resolver: object = None      # () -> (显示名, usr_id)
+    owner_only: bool = True            # 能识别到主人时，只同意主人的 requestInvite
+    owner_id: str = ""
+    owner_name: str = ""
+    instance: str = ""
 
     user: dict = field(default_factory=dict)
     logged_in: bool = False
@@ -185,6 +192,7 @@ class InvitePoller:
     _pending_creds: dict = field(default_factory=dict)
     _stop: threading.Event = field(default_factory=threading.Event)
     _thread: object = None
+    _owner_checked: float = 0.0
 
     def __post_init__(self) -> None:
         if self.transport is None:
@@ -272,7 +280,9 @@ class InvitePoller:
     # ── 通知 ─────────────────────────────────────────────────
 
     def notifications(self) -> list:
-        status, body = self.transport.request("GET", "/notifications")
+        # 正确路径：/auth/user/notifications（/notifications 是 NotificationV2 体系，
+        # 那里查不到老式 invite / requestInvite，而且 /notifications/{id}/accept 会 404）
+        status, body = self.transport.request("GET", "/auth/user/notifications")
         if status != 200:
             self.last_error = f"notifications_failed:{status}"
             self.errors += 1
@@ -280,42 +290,125 @@ class InvitePoller:
         items = body if isinstance(body, list) else (body.get("notifications") or [])
         self.last_notifications = [
             {"id": n.get("id"), "type": n.get("type"),
-             "sender": (n.get("senderUserId") or ""), "details": n.get("details") or {}}
+             "sender": (n.get("senderUserId") or ""),
+             "senderName": (n.get("senderUsername") or ""),
+             "details": n.get("details") or {}}
             for n in items if isinstance(n, dict)
         ]
         return self.last_notifications
 
     def accept(self, notification_id: str) -> bool:
+        """同意好友请求（frq_ 类型的 notificationId）。"""
         if not notification_id:
             return False
         status, body = self.transport.request(
-            "POST", "/notifications/" + urllib.parse.quote(str(notification_id)) + "/accept")
-        # VRChat 对新版接口返回 200；老版是 PUT + /invite/accept。两种都试过再判失败。
+            "PUT", "/auth/user/notifications/" + urllib.parse.quote(str(notification_id)) + "/accept")
         if status not in (200, 201, 204):
-            status2, body2 = self.transport.request(
-                "PUT", "/notifications/" + urllib.parse.quote(str(notification_id)) + "/accept")
-            if status2 not in (200, 201, 204):
-                self.last_error = f"accept_failed:{status}/{status2}"
-                return False
+            self.last_error = f"accept_failed:{status}"
+            self.errors += 1
+            return False
+        self.accepted += 1
+        return True
+
+    # ── 「同意请求加入」─────────────────────────────────────
+
+    def _refresh_owner(self) -> None:
+        """识别主人账号（从 9000 端口那只 VRChat 的日志），10 秒内只试一次。"""
+        if self.owner_id or not callable(self.owner_resolver):
+            return
+        now = time.time()
+        if now - self._owner_checked < 10.0:
+            return
+        self._owner_checked = now
+        try:
+            name, uid = self.owner_resolver()
+        except Exception:  # noqa: BLE001
+            return
+        if uid:
+            self.owner_id, self.owner_name = uid, name or ""
+            self._say(f"[invite] 主人账号：{name}（{uid}）—— 只自动同意这个人的 requestInvite")
+
+    def _refresh_instance(self) -> str:
+        if callable(self.instance_provider):
+            try:
+                loc = self.instance_provider() or ""
+            except Exception:  # noqa: BLE001
+                loc = ""
+            if loc:
+                self.instance = loc
+        return self.instance
+
+    def _is_owner(self, sender: str) -> bool:
+        if not sender:
+            return False
+        if not self.owner_id:
+            return True   # 还没识别到主人 → 不限制
+        return sender == self.owner_id
+
+    def approve_request(self, sender: str) -> bool:
+        """同意 requestInvite：把「你当前所在的实例」作为邀请发回给申请者。
+
+        POST /invite/{userId} {"instanceId": "<自己的实例>", "messageSlot": 0}
+        —— 这正是游戏内对「请求加入你的房间」点同意所做的事。
+        """
+        inst = self._refresh_instance()
+        if not inst:
+            self.last_error = "no_current_instance"
+            return False
+        status, body = self.transport.request(
+            "POST", "/invite/" + urllib.parse.quote(str(sender)),
+            body={"instanceId": inst, "messageSlot": 0})
+        if status not in (200, 201):
+            self.last_error = f"invite_failed:{status}:{str(body)[:160]}"
+            self.errors += 1
+            return False
         self.accepted += 1
         return True
 
     def poll_once(self) -> int:
-        """跑一轮，返回本轮同意的数量。"""
+        """跑一轮，返回本轮「同意」的数量。
+
+        · requestInvite（对方请求加入**你的**房间）→ POST /invite/{sender} 带当前实例（= 同意）
+        · friendRequest → PUT /auth/user/notifications/{id}/accept（accept_kinds 允许时）
+        · invite（对方邀请你去**他的**房间）→ API 没有接受入口（接受 = 客户端加入实例），
+          只记录，不标记为已处理
+        """
         self.polls += 1
         count = 0
+        self._refresh_owner()
         for note in self.notifications():
             nid, kind = note.get("id"), note.get("type")
             if not nid or nid in self._seen:
                 continue
-            self._seen.add(nid)
-            if kind not in self.accept_kinds:
+            sender = note.get("sender") or ""
+            if kind == "requestInvite":
+                if "requestInvite" not in self.accept_kinds:
+                    self._seen.add(nid)
+                    continue
+                if not self._is_owner(sender):
+                    self._seen.add(nid)
+                    self._say(f"[invite] 非主人的 requestInvite，忽略：{sender}")
+                    continue
+                if self.approve_request(sender):
+                    count += 1
+                    self._seen.add(nid)
+                    self.last_accepted.append({"id": nid, "type": kind, "sender": sender})
+                    del self.last_accepted[:-20]
+                    self._say(f"[invite] 已同意 requestInvite：{note.get('senderName') or sender}"
+                              f" → 已发邀请（{self.instance}）")
+                else:
+                    # 失败不标记 seen，下一轮重试
+                    self._say(f"[invite] 同意 requestInvite 失败：{self.last_error}")
                 continue
-            if self.accept(nid):
-                count += 1
-                self.last_accepted.append({"id": nid, "type": kind})
-                del self.last_accepted[:-20]
-                self._say(f"[invite] 已同意 {kind}（{nid}）")
+            self._seen.add(nid)
+            if kind == "friendRequest" and "friendRequest" in self.accept_kinds:
+                if self.accept(nid):
+                    count += 1
+                    self.last_accepted.append({"id": nid, "type": kind, "sender": sender})
+                    del self.last_accepted[:-20]
+                    self._say(f"[invite] 已同意 friendRequest（{nid}）")
+            elif kind == "invite":
+                self._say(f"[invite] 收到 invite（API 无接受入口，需客户端加入）：{sender}")
         return count
 
     # ── 线程 ─────────────────────────────────────────────────
@@ -353,6 +446,10 @@ class InvitePoller:
             "need_2fa_code": bool(self._pending_creds) and not self.logged_in,
             "user": self.user.get("displayName") or self.user.get("id") or "",
             "accept_kinds": list(self.accept_kinds),
+            "owner_only": self.owner_only,
+            "owner_id": self.owner_id,
+            "owner_name": self.owner_name,
+            "instance": self.instance,
             "interval": self.interval,
             "polls": self.polls,
             "accepted": self.accepted,

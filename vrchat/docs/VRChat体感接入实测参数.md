@@ -298,6 +298,7 @@ GET  /capture               JPEG 帧
 ```
 1. 焦距标定（木桩或镜子，一次即可）
 2. 状态姿态验收：sit / sit_chair / crouch / kneel / lie 逐个看，不对就改提示词重生成
-3. 队列：Kimodo 生产者 + 播放消费者（direct 段先播，Kimodo 段追）
+3. ~~队列：Kimodo 生产者 + 播放消费者（direct 段先播，Kimodo 段追）~~
+   ✅ 2026-12-15 已实现：pilot/kimodo_gen.py
 4. 走路闭环：freespace 判可走 + 步幅推位移 + 动髋
 ```

@@ -31,6 +31,12 @@ class FrameSource:
         self._latest_ts: float = 0.0
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        # 推送解耦：抓帧线程只登记待推帧，独立线程做缩放/JPEG/HTTP；慢时自动丢旧帧
+        self._push_frame: np.ndarray | None = None
+        self._push_event = threading.Event()
+        self._push_thread: threading.Thread | None = None
+        self.push_drops = 0
+        self.push_ms = 0.0
 
         self.pid = int(cfg.capture.pid if pid is None else (pid or 0))
         # 主人那只绝不能改窗口尺寸（会动用户的窗口），所以允许按实例关掉
@@ -56,11 +62,18 @@ class FrameSource:
         win32.ensure_dpi_aware()
         self._thread = threading.Thread(target=self._loop, name="capture", daemon=True)
         self._thread.start()
+        if self.push_enabled:
+            self._push_thread = threading.Thread(target=self._push_loop, name="push", daemon=True)
+            self._push_thread.start()
 
     def stop(self) -> None:
         self._stop.set()
+        self._push_event.set()
         if self._thread:
             self._thread.join(timeout=2.0)
+        if self._push_thread:
+            self._push_thread.join(timeout=2.0)
+            self._push_thread = None
         if self.resized and self._original_size and self.cfg.capture.resize_restore:
             win = self.window
             if win is not None:
@@ -104,6 +117,8 @@ class FrameSource:
             "frames": self.frames,
             "pushed": self.pushed,
             "capture_ms": round(self.capture_ms, 2),
+            "push_ms": round(self.push_ms, 2),
+            "push_drops": self.push_drops,
             "last_error": self.last_error,
             "push_error": self.push_error,
             "fps": self.cfg.capture.fps,
@@ -224,11 +239,33 @@ class FrameSource:
 
             n += 1
             if self.push_enabled and n % max(1, self.cfg.capture.push_every_n) == 0:
-                self._push(bgr)
+                # 只登记最新一帧，编码/HTTP 交给 push 线程（慢时丢过期帧）
+                with self._lock:
+                    if self._push_frame is not None:
+                        self.push_drops += 1
+                    self._push_frame = bgr
+                self._push_event.set()
 
             elapsed = time.perf_counter() - t0
             if elapsed < interval:
                 time.sleep(interval - elapsed)
+
+    def _push_loop(self) -> None:
+        """独立的推送线程：永远推最新登记的帧，旧的直接覆盖丢弃。"""
+        while not self._stop.is_set():
+            if not self._push_event.wait(timeout=0.5):
+                continue
+            self._push_event.clear()
+            if self._stop.is_set():
+                break
+            with self._lock:
+                frame = self._push_frame
+                self._push_frame = None
+            if frame is None:
+                continue
+            t0 = time.perf_counter()
+            self._push(frame)
+            self.push_ms = (time.perf_counter() - t0) * 1000.0
 
     def _push(self, bgr: np.ndarray) -> None:
         try:

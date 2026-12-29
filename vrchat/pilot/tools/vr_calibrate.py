@@ -121,17 +121,15 @@ def both_triggers(value: float) -> None:
 
 
 def calibrate_once() -> bool:
-    print("→ 摆 T-pose 基准")
-    apply_tpose()
-    time.sleep(1.0)
-
-    print("→ 开菜单")
+    # 注意顺序：低头 / 开菜单 / 点校准 都要在 **摆 T-pose 之前**。
+    # 因为 T-pose 里 HMD pitch 是 -12（平视），一摆上去头就抬了，菜单也跟着抬出去。
+    print("→ 低头 15° + 开菜单（在摆 T-pose 之前）")
+    post("/pose/hmd", AIM_HMD)
+    time.sleep(0.8)
     if not open_menu():
         print("  ✗ 菜单没打开")
         return False
 
-    print("→ 低头 15°（让底部按钮行进画面）")
-    post("/pose/hmd", AIM_HMD)
     print("→ 右手移到瞄准位")
     post("/controller/pose", AIM_HAND)
     time.sleep(1.3)
@@ -139,7 +137,7 @@ def calibrate_once() -> bool:
     print("→ 点「校准」")
     post("/controller/press", {"hand": "right", "button": "trigger_btn", "seconds": 0.2})
 
-    print("→ 立刻切回 T-pose（校准采样用）")
+    print("→ 立刻摆 T-pose（校准采样用）")
     time.sleep(0.4)
     apply_tpose()
     time.sleep(0.8)

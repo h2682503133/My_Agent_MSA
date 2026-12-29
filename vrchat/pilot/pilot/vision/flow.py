@@ -25,7 +25,8 @@ class FlowProvider:
         self._probe = probe
         self._noise = 0.0
         self._last_probe = 0.0
-        self._moving = False
+        # 有 probe 时按真实速度判断是否在动；离线（没有 probe）时按画面自己判断
+        self._moving = probe is None
 
     @staticmethod
     def _to_gray(frame) -> np.ndarray:

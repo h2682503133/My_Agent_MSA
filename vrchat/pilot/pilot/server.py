@@ -43,8 +43,20 @@ class PilotServer(ThreadingHTTPServer):
             return
         super().handle_error(request, client_address)
 
-    def run_vision(self) -> dict:
-        """对最新帧跑一次感知（互斥，避免并发抢 cv2 对象）。"""
+    def run_vision(self, force: bool = False) -> dict:
+        """对最新帧跑一次感知。
+
+        有后台 VisionWorker 时：/vision 读缓存，只有 /vision/step 才强制重算；
+        没有 worker（旧路径/测试）时保持原来的按需计算。
+        """
+        worker = getattr(self.ctx, "vision_worker", None)
+        if worker is not None:
+            if force:
+                result = worker.step(force=True)
+                if result is None:
+                    return {"enabled": True, "error": worker.last_error or "no_frame"}
+                return result
+            return worker.latest()
         with self._vision_lock:
             source = self.ctx.frames
             aggregator = self.ctx.aggregator
@@ -259,7 +271,11 @@ class Handler(BaseHTTPRequestHandler):
                     "available": ctx.aggregator is not None,
                     "error": ctx.vision_error,
                     **({} if ctx.aggregator is None else ctx.aggregator.status()),
+                    **({} if getattr(ctx, "vision_worker", None) is None
+                       else {"worker": ctx.vision_worker.status()}),
                 },
+                "autopilot": (None if getattr(ctx, "autopilot", None) is None
+                              else ctx.autopilot.status()),
             })
             return
 
@@ -384,7 +400,16 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if path == "/vision":
+            # 有后台 VisionWorker 时读缓存（不重复跑 cv2）；没有时按需计算
             self._json(200, {"ok": True, "perception": self.server.run_vision()})  # type: ignore[attr-defined]
+            return
+
+        if path == "/autopilot":
+            auto = getattr(self.ctx, "autopilot", None)
+            if auto is None:
+                self._json(503, {"ok": False, "error": "autopilot_disabled"})
+                return
+            self._json(200, {"ok": True, **auto.status()})
             return
 
         self._json(404, {"ok": False, "error": "not_found"})
@@ -707,7 +732,28 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if path == "/vision/step":
-            self._json(200, {"ok": True, "perception": self.server.run_vision()})  # type: ignore[attr-defined]
+            self._json(200, {"ok": True,
+                             "perception": self.server.run_vision(force=True)})  # type: ignore[attr-defined]
+            return
+
+        if path == "/autopilot":
+            auto = getattr(self.ctx, "autopilot", None)
+            if auto is None:
+                self._json(503, {"ok": False, "error": "autopilot_disabled"})
+                return
+            try:
+                payload = json.loads(body or b"{}")
+            except Exception as exc:  # noqa: BLE001
+                self._json(400, {"ok": False, "error": f"bad_json: {exc}"})
+                return
+            if "enabled" in payload:
+                auto.set_enabled(bool(payload.get("enabled")))
+            elif str(payload.get("action") or "") == "stop":
+                auto.set_enabled(False)
+            else:
+                self._json(400, {"ok": False, "error": "need {\"enabled\":true|false}"})
+                return
+            self._json(200, {"ok": True, **auto.status()})
             return
 
         self._json(404, {"ok": False, "error": "not_found"})
