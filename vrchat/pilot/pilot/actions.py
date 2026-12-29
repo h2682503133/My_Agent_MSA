@@ -143,6 +143,8 @@ class ActionRunner:
         self._lock = threading.Lock()
 
         self.states: dict[str, dict] = self._load_states()
+        # 状态转移表预生成：6 状态 → 30 段固定帧（transition_seconds>0 时启动即算好，播放零计算）
+        self._transitions: dict[tuple[str, str], list[dict]] = self._build_transitions()
         self.current_posture = ""
         self.current_spec: dict = {}
         self.done = 0
@@ -280,6 +282,8 @@ class ActionRunner:
         return {
             "enabled": self.poses is not None,
             "walking": self.walk_running(),
+            "transition_seconds": self.transition_seconds,
+            "transition_cache": len(self._transitions),
             "running": bool(self._thread and self._thread.is_alive()),
             "queue": self._q.qsize(),
             "current_posture": self.current_posture,
@@ -395,6 +399,21 @@ class ActionRunner:
             with self._lock:
                 self.current_posture = name
 
+    def _build_transitions(self) -> dict[tuple[str, str], list[dict]]:
+        trans = float(getattr(self, "transition_seconds", 0.0) or 0.0)
+        if trans <= 0 or not self.states:
+            return {}
+        steps = max(1, int(round(trans * 30.0)))
+        cache: dict[tuple[str, str], list[dict]] = {}
+        names = list(self.states)
+        for a in names:
+            for b in names:
+                if a == b:
+                    continue
+                cache[(a, b)] = [self._blend_states(self.states[a], self.states[b], i / steps)
+                                 for i in range(1, steps + 1)]
+        return cache
+
     def _apply_posture(self, name: str) -> None:
         state = self.states.get(name)
         if not state:
@@ -403,10 +422,13 @@ class ActionRunner:
         prev = self.states.get(self.current_posture) if self.current_posture else None
         trans = float(getattr(self, "transition_seconds", 0.0) or 0.0)
         if prev is not None and self.current_posture != name and trans > 0:
-            steps = max(1, int(round(trans * 30.0)))
-            for i in range(1, steps + 1):
-                t = i / steps
-                self._apply_state(self._blend_states(prev, state, t))
+            frames = self._transitions.get((self.current_posture, name))
+            if frames is None:
+                steps = max(1, int(round(trans * 30.0)))
+                frames = [self._blend_states(prev, state, i / steps)
+                          for i in range(1, steps + 1)]
+            for frame in frames:
+                self._apply_state(frame)
                 time.sleep(1.0 / 30.0)
         self._apply_state(state, name=name)
         self._say(f"[action] 姿态 → {name}" + (f"（过渡 {trans:.2f}s）" if prev is not None and trans > 0 else ""))

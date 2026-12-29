@@ -68,6 +68,18 @@ check("「走路」→ kind=walk", resolve("走路", 0.0).get("kind") == "walk",
 check("「散步」→ kind=walk", resolve("散步", 0.0).get("kind") == "walk", resolve("散步", 0.0))
 check("「站」仍是 posture", resolve("站", 0.0).get("kind") == "posture", resolve("站", 0.0))
 
+print("=== 状态转移表：6 状态预生成 30 段 ===")
+cache_runner = ActionRunner(poses=FakePoses(), controllers=FakeControllers(),
+                            states_path=ROOT / "poses" / "states.json",
+                            motions_dir=ROOT / "motions", transition_seconds=0.2)
+check("预生成 30 段（6×5）", len(cache_runner._transitions) == 30,
+      len(cache_runner._transitions))
+check("stand→lie 缓存多帧", len(cache_runner._transitions.get(("stand", "lie"), [])) == 6,
+      len(cache_runner._transitions.get(("stand", "lie"), [])))
+check("status 暴露 transition_cache",
+      cache_runner.status().get("transition_cache") == 30,
+      cache_runner.status().get("transition_cache"))
+
 print("=== 姿态过渡：四元数长度正确且归一化 ===")
 mid = ActionRunner._blend_states(base, states["lie"], 0.5)
 rots = mid.get("rotations") or {}

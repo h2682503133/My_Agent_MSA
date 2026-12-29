@@ -402,6 +402,7 @@ python tools\owner_chat_selftest.py # 主人输入框 OCR（39 项）
 - ✅ 动作执行：`⟦vrc:⟧` 姿态/动作/头部 + Kimodo 生产者队列 + 姿态平滑过渡（`actions.transition_seconds`）
 - ✅ 体感：8 点 tracker（lie 待 VR+FBT 真机复验）
 - ✅ 保守闭环：`pilot/autopilot.py`（默认关闭；`POST /autopilot {"enabled":true}` 才发轴）
+- ✅ 状态转移表预生成：启动时按 6 个姿态预生成 30 段固定帧（`actions.transition_seconds` 控制帧数），播放零计算
 - ✅ 自动前进时走路步态：`pilot/walk_cycle.py`（左右脚反相/抬脚/手臂反摆，`actions.walk_*` 可调）
 - ✅ 显式「走路」动作：`⟦vrc:走路|秒⟧` → 走路步态 + `/input/Vertical` 前进（默认 2s，结束归零回姿态）
 - ✅ FBT 真机（2026-12-29）：`vr_calibrate.py` 自动校准成功（TrackingType=6）；站/坐/蹲/跪/躺切换均无报错，
@@ -411,7 +412,7 @@ python tools\owner_chat_selftest.py # 主人输入框 OCR（39 项）
   侧边可走时原地转向（截图确认视角变化）；转向超时 2.5s 自动锁停
 - ⏳ 在线主世界：`launch.exe` 启动本轮卡在 EOS/世界下载加载画面（无 avatar、输入不生效），
   走廊 10 米长距离验收待网络恢复；走路全身外观需第二观察端/镜子（VR 第一人称低头看不到本地 avatar 身体），
-  状态过渡表预生成待做
+  状态过渡已改为内存预生成表（线性插值，未做动作风格化）
 
 ## 已知坑
 
