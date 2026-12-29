@@ -218,6 +218,11 @@ elif free.center > 0.6   → 前进 0.3s
 > 推送独立线程丢过期帧）；P3 保守闭环已做（`pilot/autopilot.py`，默认关，
 > `POST /autopilot {"enabled":true}` 才发 `/input/Vertical` / `/input/LookHorizontal`，
 > 感知过期/异常/关闭时归零）；真机走廊 10 米验收仍待跑。
+>
+> 2026-12-29 真机采样（VRChat 主世界，带错误弹窗遮挡）：`/axis` 原地右转/左转 0.8s 时
+> `lateral_bias` 从 -0.50 到 +0.31 响应正常；旋转期间地平线 `pitch_deg` 稳定在 -13.9°
+> （15 个采样无跳变）；`ttc` 为 null、`free.center` 一直 <0.16——弹窗挡路 + 前进被 UI 拦截，
+> 走廊/无遮挡场景的 TTC 与 10 米直行验收还没完成。
 
 ---
 

@@ -253,35 +253,34 @@ class KimodoGenerator:
             return False
 
     def _loop(self) -> None:
-        # 启动即预热：先把 worker 拉起来加载模型。
-        # 失败不要每 2 秒重试——Kimodo 加载很吃内存/显存，热重试会把机器拖死；
-        # 这里做指数退避（30s → 60s → …，上限 300s），期间后台队列可以继续等。
-        retry_delay = 30.0
+        # 懒加载：只有真的收到「未命中缓存」的 Kimodo 请求时才拉 worker。
+        # 这样 pilot 启动不会因为 Kimodo 模型（LLM2Vec ~16GB 内存）把整机拖垮；
+        # 连续启动失败 3 次后置 failed，不再重试（已有缓存动作仍可命中）。
         failures = 0
-        while not self._stop.is_set() and not self._ensure_worker():
-            failures += 1
-            if self.last_error:
-                self._say(f"[kimodo] worker 启动失败（第 {failures}/3 次），"
-                          f"{retry_delay:.0f}s 后重试：{self.last_error}")
-            if failures >= 3:
-                self._worker_dead = True
-                self.worker_state = "failed"
-                self._say("[kimodo] worker 连续启动失败，停止重试（保留已有缓存动作；"
-                          "检查内存/页面文件后可重启 pilot）")
-                return
-            if self._stop.wait(retry_delay):
-                return
-            retry_delay = min(300.0, retry_delay * 2.0)
         while not self._stop.is_set():
             try:
                 job = self._q.get(timeout=0.2)
             except queue.Empty:
                 continue
             try:
+                if self._worker_dead:
+                    raise RuntimeError(self.last_error or "worker_failed")
+                if not self._ensure_worker():
+                    failures += 1
+                    if failures >= 3:
+                        self._worker_dead = True
+                        self.worker_state = "failed"
+                        self._say("[kimodo] worker 连续启动失败，停止重试"
+                                  "（保留已有缓存动作；检查内存后重启 pilot）")
+                    raise RuntimeError(self.last_error or "worker_start_failed")
+                failures = 0
                 self._generate(job)
             except Exception as exc:  # noqa: BLE001
                 self.failed += 1
-                self.last_error = f"{type(exc).__name__}: {exc}"
+                msg = f"{type(exc).__name__}: {exc}"
+                if self.last_error and "worker" in self.last_error:
+                    msg = self.last_error
+                self.last_error = msg
                 self._say(f"[kimodo] 失败：{self.last_error}")
             finally:
                 with self._lock:

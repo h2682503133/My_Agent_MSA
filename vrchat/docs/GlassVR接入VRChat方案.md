@@ -540,7 +540,7 @@ POST /emote {"id": 3}
 ✅ 姿态切换平滑过渡：actions.transition_seconds（默认 0.35s，线性插值，非预生成表）
 ✅ 保守自动行走：pilot/autopilot.py（TTC→停 / 横向→小转 / freespace→前进，默认关）
 ✅ 视觉后台循环 + 抓帧/推送解耦：pilot/vision_worker.py + frames.py push 线程丢过期帧
-✅ Kimodo 常驻 worker 失败改指数退避（宿主机内存/显存紧张时不再每 2 秒重拉）
+✅ Kimodo worker 改懒加载：首次未命中缓存才启动；连续启动失败 3 次后停用（不再每次启动 pilot 都拉 16GB 文本编码器）
 ✅ 自动前进时程序化走路步态（pilot/walk_cycle.py：双脚反相/抬脚/手臂反摆）
 ✅ 显式「走路」动作（⟦vrc:走路|秒⟧ → 步态 + /input/Vertical）
 ✅ 真机（2026-12-29 23:40）：vr_calibrate 自动校准成功，TrackingType=6；

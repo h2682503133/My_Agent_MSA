@@ -353,6 +353,7 @@ tracker 编号默认按 `1=hip 2=chest 3=lf 4=rf 5=lk 6=rk 7=le 8=re`；
 | `autopilot.forward_speed` / `turn_speed` / `turn_sign` | `0.6` / `0.5` / `1.0` | `/input/Vertical`、`/input/LookHorizontal` 与方向 |
 | `actions.transition_seconds` | `0.35` | 姿态切换平滑过渡时长（0=瞬切） |
 | `actions.walk_enabled` / `walk_cycle_hz` / `walk_stride` / `walk_speed` | `true` / `1.4` / `0.12` / `0.6` | 程序化走路步态与显式走路动作速度 |
+| `kimodo.enabled` | `true` | Kimodo 动态动作；懒加载 worker（首次未命中缓存才拉模型，连续失败 3 次停用）；CPU 文本编码约需 ~16GB 内存 |
 | `glassvr.enabled` | `true` | 是否开 GlassVR 姿态输出（9100 / 9201-9208 / 9001-9002） |
 | `glassvr.tracker_ports` | 8 个端口 | 索引 i ↔ 第 i 个端口 |
 | `chatbox.enabled` | `true` | 是否开 chatbox 出口（`--no-chatbox` 可关） |
