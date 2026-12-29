@@ -68,6 +68,17 @@ check("「走路」→ kind=walk", resolve("走路", 0.0).get("kind") == "walk",
 check("「散步」→ kind=walk", resolve("散步", 0.0).get("kind") == "walk", resolve("散步", 0.0))
 check("「站」仍是 posture", resolve("站", 0.0).get("kind") == "posture", resolve("站", 0.0))
 
+print("=== 姿态过渡：四元数长度正确且归一化 ===")
+mid = ActionRunner._blend_states(base, states["lie"], 0.5)
+rots = mid.get("rotations") or {}
+check("过渡保留 4 元旋转", bool(rots) and all(len(q) == 4 for q in rots.values()),
+      {k: len(v) for k, v in rots.items()})
+check("过渡四元数归一化", all(abs(sum(v * v for v in q) ** 0.5 - 1.0) < 1e-6
+                            for q in rots.values()), rots)
+mid_pos = mid["hmd"]["pos"][1]
+check("HMD 高度在中点", abs(mid_pos - (base["hmd"]["pos"][1]
+      + states["lie"]["hmd"]["pos"][1]) / 2.0) < 1e-6, mid_pos)
+
 print("=== build_walk_state：左右脚反相 + 抬脚 + 手臂反摆 ===")
 s0 = build_walk_state(base, 0.0)
 sp = build_walk_state(base, math.pi / 2)
