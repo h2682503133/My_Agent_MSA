@@ -399,6 +399,14 @@ python tools\vision_calibrate.py --seconds 6 --drive turn     # 看 lateral_bias
 python tools\vision_calibrate.py --seconds 8 --drive forward  # 看 TTC / free
 ```
 
+## 启动
+
+```powershell
+python -X utf8 main.py --config pilot.json      # 只起 pilot（VRChat 需要已启动）
+.\start_ai_vr.bat                                # 起 VRChat VR + pilot + 自动 FBT 校准
+.\start_ai_vr.bat --no-proxy                     # 本机系统代理 HTTPS 不通时，给 VRChat 绕过代理
+```
+
 ## 当前状态
 
 - ✅ 骨架：捕获、抽帧推送、OSC、HTTP、健康检查
@@ -418,8 +426,9 @@ python tools\vision_calibrate.py --seconds 8 --drive forward  # 看 TTC / free
 - ✅ 真机（2026-12-29 离线主世界，avatar/HUD 已加载）：`/axis Vertical` 2s 时
   `VelocityMagnitude≈3.5~4.0`、截图 diff≈45.7、TTC 1.0~1.3；autopilot 中央被弹窗挡住时正确停，
   侧边可走时原地转向（截图确认视角变化）；转向超时 2.5s 自动锁停
-- ⏳ 在线主世界：`launch.exe` 启动本轮卡在 EOS/世界下载加载画面（无 avatar、输入不生效），
-  走廊 10 米长距离验收待网络恢复；走路全身外观需第二观察端/镜子（VR 第一人称低头看不到本地 avatar 身体），
+- ⏳ 在线主世界：系统代理 `127.0.0.1:7897` HTTPS 不通；进程环境 `NO_PROXY=*` 启动 `launch.exe`
+  后可登录并 `Finished entering world`（avatar 加载、前进/TTC 正常），但 `assets.vrchat.com` 直连超时
+  → home 内容仍是错误弹窗 fallback；走廊 10 米验收待网络/资源恢复；走路全身外观需第二观察端/镜子，
   状态过渡已改为内存预生成表（线性插值，未做动作风格化）
 
 ## 已知坑

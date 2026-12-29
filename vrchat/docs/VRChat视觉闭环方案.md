@@ -230,6 +230,13 @@ elif free.center > 0.6   → 前进 0.3s
 > 输入不生效），加载画面上的“前后截图差”是传送门动画不是位移；在线主世界/走廊 10 米验收
 > 仍待网络恢复后再跑。
 >
+> 2026-12-30 00:05：本机系统代理 `127.0.0.1:7897` 的 HTTPS 握手失败（curl 报 schannel 错），
+> 但直连 `api.vrchat.cloud` / `ns.photonengine.io` 正常。用进程环境 `NO_PROXY=*`
+> 启动 `launch.exe` 后：VRChat 成功登录并 `Finished entering world`（avatar“凌伊Lynae”加载、
+> 在线 home）；`vision_calibrate --drive forward` 采到 TTC 1.73~1.85、截图/移动正常。
+> 但 `assets.vrchat.com` 直连超时，home 世界内容仍显示错误弹窗（fallback），不是干净走廊；
+> 10 米走廊验收和干净场景 P2 还缺可用资源/网络。
+>
 > 走路全身外观：离线 VR+FBT 实测低头 55° 第一人称只看到地面/场景，本地 avatar 身体不渲染；
 > 需要第二观察端或镜子才能确认步态外观（数据链/四元数过渡已单测）。
 

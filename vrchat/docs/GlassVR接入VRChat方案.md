@@ -548,7 +548,10 @@ POST /emote {"id": 3}
 ✅ 真机（2026-12-29 离线主世界）：/axis Vertical 2s → VelocityMagnitude≈3.5~4.0、
    截图 diff≈45.7、TTC 1.0~1.3；autopilot 遇中央弹窗正确停车/侧边可走时转向，
    连续转向 2.5s 超时自动锁停
-⏳ 在线主世界（launch.exe）本轮卡 EOS/世界下载，走廊 10m 在线验收待网络恢复
+✅ 在线启动链路：系统代理 127.0.0.1:7897 HTTPS 不通；进程环境 `NO_PROXY=*` 启动 launch.exe
+   可登录并 Finished entering world（avatar 加载、前进/TTC 正常）；但 assets.vrchat.com 直连超时，
+   home 世界内容仍错误弹窗 fallback
+⏳ 干净在线世界 / 走廊 10m 验收待网络与资源恢复
 ⏳ 走路全身外观：VR 第一人称低头看不到本地 avatar 身体（实测低头 -55° 只见地面），
    仍需第二观察端/镜子；姿态过渡四元数长度/归一化已加单测（walk_selftest 22 项）
 ✅ 状态转移表：启动时预生成 6×5=30 段固定帧缓存（actions.transition_cache=30），播放零计算；

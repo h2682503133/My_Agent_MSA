@@ -12,6 +12,19 @@ echo ============================================
 set "VRC_EXE=D:\DuanKou\Game\SteamLibrary\steamapps\common\VRChat\launch.exe"
 set "OSC_ARG=--osc=9010:127.0.0.1:9011"
 
+rem ---- 0. optional proxy bypass: system proxy 127.0.0.1:7897 may fail HTTPS ----
+if /i "%~1"=="--no-proxy" (
+    set "NO_PROXY=*"
+    set "no_proxy=*"
+    set "HTTP_PROXY="
+    set "HTTPS_PROXY="
+    set "ALL_PROXY="
+    set "http_proxy="
+    set "https_proxy="
+    set "all_proxy="
+    echo [0/4] proxy bypass enabled for VRChat
+)
+
 rem ---- 1. start VRChat in VR mode ----
 tasklist /fi "imagename eq VRChat.exe" | find /i "VRChat.exe" >nul
 if errorlevel 1 (
