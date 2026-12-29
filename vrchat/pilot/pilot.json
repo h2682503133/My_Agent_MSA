@@ -48,7 +48,7 @@
     "tick_hz": 10.0,
     "ttc_stop": 1.2,
     "lateral_turn": 0.3,
-    "free_forward": 0.6,
+    "free_forward": 0.45,
     "forward_speed": 0.6,
     "turn_speed": 0.5,
     "turn_sign": 1.0,

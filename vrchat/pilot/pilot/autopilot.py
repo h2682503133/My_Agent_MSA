@@ -50,7 +50,7 @@ def decide(perception: dict | None, cfg, now: float | None = None) -> dict:
                 "action": "turn_left", "reason": f"bias={bias:+.2f}"}
 
     free = perception.get("free") or {}
-    free_forward = float(_get(cfg, "free_forward", 0.6))
+    free_forward = float(_get(cfg, "free_forward", 0.45))
     center = float(free.get("center") or 0.0)
     if center >= free_forward:
         return {"vertical": float(_get(cfg, "forward_speed", 0.6)), "look": 0.0,
@@ -164,7 +164,7 @@ class Autopilot:
             "thresholds": {
                 "ttc_stop": float(_get(self.cfg, "ttc_stop", 1.2)),
                 "lateral_turn": float(_get(self.cfg, "lateral_turn", 0.3)),
-                "free_forward": float(_get(self.cfg, "free_forward", 0.6)),
+                "free_forward": float(_get(self.cfg, "free_forward", 0.45)),
                 "forward_speed": float(_get(self.cfg, "forward_speed", 0.6)),
                 "turn_speed": float(_get(self.cfg, "turn_speed", 0.5)),
                 "turn_sign": float(_get(self.cfg, "turn_sign", 1.0)),

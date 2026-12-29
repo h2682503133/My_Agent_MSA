@@ -221,8 +221,13 @@ elif free.center > 0.6   → 前进 0.3s
 >
 > 2026-12-29 真机采样（VRChat 主世界，带错误弹窗遮挡）：`/axis` 原地右转/左转 0.8s 时
 > `lateral_bias` 从 -0.50 到 +0.31 响应正常；旋转期间地平线 `pitch_deg` 稳定在 -13.9°
-> （15 个采样无跳变）；`ttc` 为 null、`free.center` 一直 <0.16——弹窗挡路 + 前进被 UI 拦截，
-> 走廊/无遮挡场景的 TTC 与 10 米直行验收还没完成。
+> （15 个采样无跳变）；`ttc` 为 null、`free.center` 一直 <0.16——弹窗挡路 + 前进被 UI 拦截。
+>
+> 2026-12-29 复测（`launch.exe` 在线主世界，无遮挡）：`/axis Vertical` 1.8s 时
+> `ttc` 稳定算出 14.9~21.4s（不再 null）、`free.center` 0.49~0.60；
+> 开启 autopilot 后 `action=forward`、`Vertical=0.6`、`walking=true`，前后截图
+> mean_abs_diff≈11.5（确实前进）；桌面模式主世界无清晰地平线时 `pitch_deg=null`。
+> 走廊 10 米长距离验收仍待跑。
 
 ---
 

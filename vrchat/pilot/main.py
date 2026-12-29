@@ -102,10 +102,16 @@ def _build_aggregator(cfg):
     from pilot import osc
 
     def probe():
-        """读速度与角速度，用来判断“真的在动”还是场景噪声。"""
+        """读速度与角速度，用来判断“真的在动”还是场景噪声。
+
+        读不到（OSCQuery 没有 avatar 节点 / 桌面模式）返回 (None, None)，
+        由 FlowProvider 退化为纯画面运动判断（不能当成 0 速度而永久关掉 TTC）。
+        """
         port = cfg.osc.query_port or 0
         speed = osc.read_param("VelocityMagnitude", port=port) if port else None
         angular = osc.read_param("AngularY", port=port) if port else None
+        if speed is None and angular is None:
+            return (None, None)
         return (float(speed or 0.0), float(angular or 0.0))
 
     try:

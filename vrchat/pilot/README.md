@@ -349,7 +349,7 @@ tracker 编号默认按 `1=hip 2=chest 3=lf 4=rf 5=lk 6=rk 7=le 8=re`；
 | `vision.enabled` / `vision.fps` | `true` / `15` | 感知开关与频率 |
 | `vision.vfov_deg` | `60` | 垂直 FOV（地平线→pitch、测距用） |
 | `autopilot.enabled` | `false` | 保守闭环总开关；也可 POST `/autopilot {"enabled":true}` 临时开 |
-| `autopilot.ttc_stop` / `lateral_turn` / `free_forward` | `1.2` / `0.3` / `0.6` | 停 / 转向 / 前进阈值 |
+| `autopilot.ttc_stop` / `lateral_turn` / `free_forward` | `1.2` / `0.3` / `0.45` | 停 / 转向 / 前进阈值（free 阈值按干净主世界实测校准） |
 | `autopilot.forward_speed` / `turn_speed` / `turn_sign` | `0.6` / `0.5` / `1.0` | `/input/Vertical`、`/input/LookHorizontal` 与方向 |
 | `actions.transition_seconds` | `0.35` | 姿态切换平滑过渡时长（0=瞬切） |
 | `actions.walk_enabled` / `walk_cycle_hz` / `walk_stride` / `walk_speed` | `true` / `1.4` / `0.12` / `0.6` | 程序化走路步态与显式走路动作速度 |
@@ -405,7 +405,9 @@ python tools\owner_chat_selftest.py # 主人输入框 OCR（39 项）
 - ✅ 显式「走路」动作：`⟦vrc:走路|秒⟧` → 走路步态 + `/input/Vertical` 前进（默认 2s，结束归零回姿态）
 - ✅ FBT 真机（2026-12-29）：`vr_calibrate.py` 自动校准成功（TrackingType=6）；站/坐/蹲/跪/躺切换均无报错，
   `lie` 的 HMD 已贴地（完整外观待观察端确认）
-- ⏳ 待真机：P2 真实场景视觉校准、走路视觉闭环验收、状态过渡表预生成
+- ✅ 真机自动行走（2026-12-29 在线主世界）：autopilot `forward`、`Vertical=0.6`、`walking=true`，
+  前后截图确认前进；TTC 14.9~21.4s（自由通道阈值 free_forward 实测校准为 0.45）
+- ⏳ 待真机：走廊 10 米长距离验收、走路全身外观观察端确认、状态过渡表预生成
 
 ## 已知坑
 

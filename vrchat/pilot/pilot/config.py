@@ -69,7 +69,7 @@ class AutopilotConfig:
     tick_hz: float = 10.0
     ttc_stop: float = 1.2           # TTC 小于它 → 停
     lateral_turn: float = 0.3       # |lateral_bias| 大于它 → 原地小转
-    free_forward: float = 0.6       # free.center 大于等于它 → 前进
+    free_forward: float = 0.45      # free.center 大于等于它 → 前进（实测干净主世界通道约 0.5~0.6）
     forward_speed: float = 0.6      # /input/Vertical
     turn_speed: float = 0.5         # /input/LookHorizontal
     turn_sign: float = 1.0          # 正数 = 向右转（按真机方向可翻）

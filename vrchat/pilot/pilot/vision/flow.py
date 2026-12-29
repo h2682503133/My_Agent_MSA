@@ -64,26 +64,34 @@ class FlowProvider:
                 if block.size:
                     cells.append(float(np.median(block)))
 
-        positive = [c for c in cells if c > 0.0015]
+        positive = [c for c in cells if c > 0.001]
         divergence = float(np.median(positive)) if positive else 0.0
+        mean_flow = float(np.mean(np.abs(flow)))
 
-        # 每秒探一次速度：静止时把当前发散度当噪声基线，避免“站着也报 TTC”
+        # 每秒探一次速度：静止时把当前发散度当噪声基线，避免“站着也报 TTC”。
+        # 探测不可用（桌面模式/OSCQuery 没有 avatar 节点）时退化为纯画面运动判断。
         now = ts
         if self._probe is not None and now - self._last_probe > 1.0:
             self._last_probe = now
             try:
                 speed, angular = self._probe()
-                self._moving = speed > 0.05 or abs(angular) > 2.0
+                if speed is None and angular is None:
+                    self._moving = mean_flow > 0.05
+                else:
+                    self._moving = speed > 0.05 or abs(angular) > 2.0
             except Exception:
-                self._moving = False
+                self._moving = mean_flow > 0.05
+        elif self._probe is None:
+            self._moving = mean_flow > 0.05
         if not self._moving:
             self._noise = 0.9 * self._noise + 0.1 * divergence
 
         ttc = None
         effective = divergence - self._noise
+        min_pos = max(2, int(len(cells) * 0.15))
         if (self._moving and len(cells) >= 8
-                and len(positive) >= len(cells) * 0.6
-                and effective > max(0.002, self._noise)):
+                and len(positive) >= min_pos
+                and effective > max(0.0015, self._noise)):
             ttc = round(min(999.0, 1.0 / (effective * max(1.0, self.rate_hz))), 2)
 
         # TTC 做中值平滑，抑制单帧抖动
