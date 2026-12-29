@@ -392,6 +392,13 @@ python tools\invites_selftest.py    # 邀请 API（23 项）
 python tools\owner_chat_selftest.py # 主人输入框 OCR（39 项）
 ```
 
+真机视觉校准（pilot 运行中、VRChat 世界已加载；可选 `--drive turn|forward|all` 驱动一下）：
+
+```powershell
+python tools\vision_calibrate.py --seconds 6 --drive turn     # 看 lateral_bias 响应
+python tools\vision_calibrate.py --seconds 8 --drive forward  # 看 TTC / free
+```
+
 ## 当前状态
 
 - ✅ 骨架：捕获、抽帧推送、OSC、HTTP、健康检查
@@ -403,6 +410,7 @@ python tools\owner_chat_selftest.py # 主人输入框 OCR（39 项）
 - ✅ 体感：8 点 tracker（lie 待 VR+FBT 真机复验）
 - ✅ 保守闭环：`pilot/autopilot.py`（默认关闭；`POST /autopilot {"enabled":true}` 才发轴）
 - ✅ 状态转移表预生成：启动时按 6 个姿态预生成 30 段固定帧（`actions.transition_seconds` 控制帧数），播放零计算
+- ✅ 视觉采样校准工具：`tools/vision_calibrate.py`（采样 ttc/bias/pitch/free 统计与抖动，可 `--drive` 制造转向/前进）
 - ✅ 自动前进时走路步态：`pilot/walk_cycle.py`（左右脚反相/抬脚/手臂反摆，`actions.walk_*` 可调）
 - ✅ 显式「走路」动作：`⟦vrc:走路|秒⟧` → 走路步态 + `/input/Vertical` 前进（默认 2s，结束归零回姿态）
 - ✅ FBT 真机（2026-12-29）：`vr_calibrate.py` 自动校准成功（TrackingType=6）；站/坐/蹲/跪/躺切换均无报错，
