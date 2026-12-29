@@ -103,6 +103,7 @@ class KimodoGenerator:
         # 常驻 worker（模型只加载一次）
         self._proc: subprocess.Popen | None = None
         self._worker_ready = False
+        self._worker_dead = False
         self.worker_state = "stopped"
 
     # ── 生命周期 ─────────────────────────────────────────────
@@ -117,6 +118,7 @@ class KimodoGenerator:
     def start(self) -> bool:
         if self._thread and self._thread.is_alive():
             return True
+        self._worker_dead = False
         ok, err = self._available()
         if not ok:
             self.last_error = err
@@ -163,6 +165,8 @@ class KimodoGenerator:
         if not ok:
             self.last_error = err
             return {"ok": False, "error": err}
+        if self._worker_dead:
+            return {"ok": False, "error": self.last_error or "kimodo_worker_failed"}
 
         job = {"action": action, "prompt": prompt, "seconds": dur,
                "key": key, "filename": filename}
@@ -185,6 +189,7 @@ class KimodoGenerator:
             "last_error": self.last_error,
             "available": self._available()[0],
             "worker": self.worker_state,
+            "worker_failed": self._worker_dead,
             "python": self.python,
         }
 
@@ -252,9 +257,18 @@ class KimodoGenerator:
         # 失败不要每 2 秒重试——Kimodo 加载很吃内存/显存，热重试会把机器拖死；
         # 这里做指数退避（30s → 60s → …，上限 300s），期间后台队列可以继续等。
         retry_delay = 30.0
+        failures = 0
         while not self._stop.is_set() and not self._ensure_worker():
+            failures += 1
             if self.last_error:
-                self._say(f"[kimodo] worker 启动失败，{retry_delay:.0f}s 后重试：{self.last_error}")
+                self._say(f"[kimodo] worker 启动失败（第 {failures}/3 次），"
+                          f"{retry_delay:.0f}s 后重试：{self.last_error}")
+            if failures >= 3:
+                self._worker_dead = True
+                self.worker_state = "failed"
+                self._say("[kimodo] worker 连续启动失败，停止重试（保留已有缓存动作；"
+                          "检查内存/页面文件后可重启 pilot）")
+                return
             if self._stop.wait(retry_delay):
                 return
             retry_delay = min(300.0, retry_delay * 2.0)

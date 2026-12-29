@@ -29,6 +29,7 @@ import time
 from pathlib import Path
 
 from . import motion as motion_mod
+from .walk_cycle import WalkCycle
 
 ROOT = Path(__file__).resolve().parents[1]
 STATES_PATH = ROOT / "poses" / "states.json"
@@ -104,6 +105,9 @@ class ActionRunner:
                  head_seconds: float = 0.8,
                  scale: float = 1.0,
                  transition_seconds: float = 0.0,
+                 walk_enabled: bool = True,
+                 walk_cycle_hz: float = 1.4,
+                 walk_stride: float = 0.12,
                  kimodo=None,
                  on_log=None) -> None:
         self.poses = poses
@@ -115,6 +119,10 @@ class ActionRunner:
         self.head_seconds = head_seconds
         # 姿态切换过渡时长（0=瞬切；主程序从 pilot.json actions.transition_seconds 传入）
         self.transition_seconds = max(0.0, min(2.0, float(transition_seconds or 0.0)))
+        self.walk_enabled = bool(walk_enabled)
+        self.walk_cycle_hz = max(0.2, float(walk_cycle_hz or 1.4))
+        self.walk_stride = max(0.0, float(walk_stride or 0.12))
+        self._walk: WalkCycle | None = None
         # 整体身高缩放：states.json 里的是"标准身材"，乘这个数就能整体变高/变矮
         self.scale = max(0.5, min(2.0, float(scale or 1.0)))
         self._log = on_log
@@ -227,9 +235,41 @@ class ActionRunner:
         self._apply_posture(name)
         return {"ok": True, "posture": name}
 
+    def set_walking(self, enabled: bool) -> bool:
+        """自动行走时循环播放程序化走路步态；停止时恢复当前姿态。"""
+        if not enabled:
+            self.stop_walk(restore=True)
+            return True
+        if not self.walk_enabled or self.poses is None:
+            return False
+        if self.walk_running():
+            return True
+        if self._q.qsize() > 0:
+            return False
+        base = self.states.get("stand") or self.states.get(self.default_posture)
+        if not base:
+            return False
+        if self._walk is None:
+            self._walk = WalkCycle(self.poses, self.controllers, base,
+                                   scale=self.scale, cycle_hz=self.walk_cycle_hz,
+                                   stride=self.walk_stride, on_log=self._say)
+        return self._walk.start()
+
+    def stop_walk(self, restore: bool = True) -> None:
+        if self._walk is not None:
+            self._walk.stop()
+        if restore and self.poses is not None:
+            state = self.states.get(self.current_posture) or self.states.get(self.default_posture)
+            if state:
+                self._apply_state(state)
+
+    def walk_running(self) -> bool:
+        return bool(self._walk is not None and self._walk.running())
+
     def status(self) -> dict:
         return {
             "enabled": self.poses is not None,
+            "walking": self.walk_running(),
             "running": bool(self._thread and self._thread.is_alive()),
             "queue": self._q.qsize(),
             "current_posture": self.current_posture,
@@ -249,6 +289,9 @@ class ActionRunner:
     # ── 执行 ─────────────────────────────────────────────────
 
     def _execute(self, spec: dict) -> None:
+        # 有动作要执行时先停掉走路循环（避免两路同时写 PoseSink）
+        if self.walk_running():
+            self.stop_walk(restore=False)
         self.current_spec = spec
         self.last_action = spec.get("action", "")
         kind = spec["kind"]

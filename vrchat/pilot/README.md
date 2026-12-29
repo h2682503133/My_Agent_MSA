@@ -352,6 +352,7 @@ tracker 编号默认按 `1=hip 2=chest 3=lf 4=rf 5=lk 6=rk 7=le 8=re`；
 | `autopilot.ttc_stop` / `lateral_turn` / `free_forward` | `1.2` / `0.3` / `0.6` | 停 / 转向 / 前进阈值 |
 | `autopilot.forward_speed` / `turn_speed` / `turn_sign` | `0.6` / `0.5` / `1.0` | `/input/Vertical`、`/input/LookHorizontal` 与方向 |
 | `actions.transition_seconds` | `0.35` | 姿态切换平滑过渡时长（0=瞬切） |
+| `actions.walk_enabled` / `walk_cycle_hz` / `walk_stride` | `true` / `1.4` / `0.12` | 自动前进时程序化走路步态 |
 | `glassvr.enabled` | `true` | 是否开 GlassVR 姿态输出（9100 / 9201-9208 / 9001-9002） |
 | `glassvr.tracker_ports` | 8 个端口 | 索引 i ↔ 第 i 个端口 |
 | `chatbox.enabled` | `true` | 是否开 chatbox 出口（`--no-chatbox` 可关） |
@@ -382,6 +383,7 @@ python tools\chatbox_selftest.py    # 拆分规则 / OSC 包序 / 游标去重�
 python tools\chatbox_e2e.py         # 真 pilot 进程 + 假 OSC + 假 /replies（20 项）
 python tools\selftest.py            # 感知合成场景（TTC / pitch 方向性）
 python tools\vision_loop_selftest.py # 后台视觉循环 + autopilot 规则（19 项）
+python tools\walk_selftest.py       # 走路步态 + autopilot→walk 联动（14 项）
 python tools\actions_selftest.py    # 动作队列 / 姿态（31 项）
 python tools\motion_selftest.py     # 骨骼动作数据链（需 VRC_PILOT_ALLOW_TRACKING=1）
 python tools\invites_selftest.py    # 邀请 API（23 项）
@@ -398,7 +400,8 @@ python tools\owner_chat_selftest.py # 主人输入框 OCR（39 项）
 - ✅ 动作执行：`⟦vrc:⟧` 姿态/动作/头部 + Kimodo 生产者队列 + 姿态平滑过渡（`actions.transition_seconds`）
 - ✅ 体感：8 点 tracker（lie 待 VR+FBT 真机复验）
 - ✅ 保守闭环：`pilot/autopilot.py`（默认关闭；`POST /autopilot {"enabled":true}` 才发轴）
-- ⏳ 待真机：P2 真实场景视觉校准、走路位移闭环、状态过渡表预生成
+- ✅ 自动前进时走路步态：`pilot/walk_cycle.py`（左右脚反相/抬脚/手臂反摆，`actions.walk_*` 可调）
+- ⏳ 待真机：P2 真实场景视觉校准、走路视觉闭环验收、状态过渡表预生成
 
 ## 已知坑
 

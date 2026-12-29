@@ -339,6 +339,9 @@ def main(argv: list[str] | None = None) -> int:
                                default_posture=cfg.actions.default_posture,
                                scale=cfg.actions.scale,
                                transition_seconds=cfg.actions.transition_seconds,
+                               walk_enabled=cfg.actions.walk_enabled,
+                               walk_cycle_hz=cfg.actions.walk_cycle_hz,
+                               walk_stride=cfg.actions.walk_stride,
                                kimodo=kg,
                                on_log=_log)
         actions.start()
@@ -463,6 +466,7 @@ def main(argv: list[str] | None = None) -> int:
         ctx.autopilot = Autopilot(cfg=cfg.autopilot,
                                   perception_provider=_perception_provider,
                                   osc_host=cfg.osc.host, osc_port=cfg.osc.port,
+                                  on_move=(actions.set_walking if actions is not None else None),
                                   on_log=_log)
         ctx.autopilot.start()
         _log(f"自动行走：{'ON' if cfg.autopilot.enabled else 'OFF（默认关闭）'} "

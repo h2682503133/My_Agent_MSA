@@ -70,12 +70,14 @@ def decide(perception: dict | None, cfg, now: float | None = None) -> dict:
 
 class Autopilot:
     def __init__(self, *, cfg, perception_provider, osc_host: str = "127.0.0.1",
-                 osc_port: int = 9010, on_log=None) -> None:
+                 osc_port: int = 9010, on_move=None, on_log=None) -> None:
         self.cfg = cfg
         self.provider = perception_provider
         self.osc_host = osc_host
         self.osc_port = int(osc_port)
         self._log = on_log
+        self._on_move = on_move
+        self._moving_gait = False
         self._lock = threading.Lock()
         self._enabled = bool(_get(cfg, "enabled", False))
         self._stop = threading.Event()
@@ -108,6 +110,7 @@ class Autopilot:
             self.release()
             self._say("[autopilot] OFF（轴已归零）")
         if not enabled:
+            self._notify_move(False)
             self.last_action = "stop"
             self.last_reason = "disabled"
         elif changed:
@@ -124,6 +127,7 @@ class Autopilot:
 
     def stop(self) -> None:
         self._stop.set()
+        self._notify_move(False)
         self.release()
         if self._thread:
             self._thread.join(timeout=2.0)
@@ -195,6 +199,8 @@ class Autopilot:
         self.last_action = str(decision.get("action") or "stop")
         self.last_reason = str(decision.get("reason") or "")
         self.last_decision = decision
+        # 仅在真正前进时让 ActionRunner 播走路步态（转向/停止不播）
+        self._notify_move(vertical > 0.05)
         try:
             from . import osc
 
@@ -206,6 +212,17 @@ class Autopilot:
         except Exception as exc:  # noqa: BLE001
             self.last_error = str(exc)
             self.release()
+
+    def _notify_move(self, moving: bool) -> None:
+        if moving == self._moving_gait:
+            return
+        self._moving_gait = moving
+        if not callable(self._on_move):
+            return
+        try:
+            self._on_move(bool(moving))
+        except Exception as exc:  # noqa: BLE001
+            self.last_error = f"on_move_failed: {exc}"
 
     def _say(self, line: str) -> None:
         if self._log:

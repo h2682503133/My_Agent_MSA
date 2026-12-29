@@ -146,6 +146,9 @@ class ActionsConfig:
     default_posture: str = "stand"
     scale: float = 1.0               # 整体身高缩放：states.json 的坐标一律乘这个数
     transition_seconds: float = 0.35  # 姿态切换平滑过渡时长（0=瞬切）
+    walk_enabled: bool = True         # 自动行走时是否播放程序化走路步态
+    walk_cycle_hz: float = 1.4        # 走路循环频率（步/秒）
+    walk_stride: float = 0.12         # 脚前后摆动幅度（米）
 
 
 @dataclass
@@ -323,6 +326,9 @@ class PilotConfig:
             scale=float(ac.get("scale", self.actions.scale)),
             transition_seconds=float(ac.get("transition_seconds",
                                             self.actions.transition_seconds)),
+            walk_enabled=bool(ac.get("walk_enabled", self.actions.walk_enabled)),
+            walk_cycle_hz=float(ac.get("walk_cycle_hz", self.actions.walk_cycle_hz)),
+            walk_stride=float(ac.get("walk_stride", self.actions.walk_stride)),
         )
         km = raw.get("kimodo") or {}
         self.kimodo = KimodoConfig(

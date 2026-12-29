@@ -111,7 +111,10 @@
     "head_seconds": 0.8,
     "default_posture": "stand",
     "scale": 1.0,
-    "transition_seconds": 0.35
+    "transition_seconds": 0.35,
+    "walk_enabled": true,
+    "walk_cycle_hz": 1.4,
+    "walk_stride": 0.12
   },
   "invites": {
     "enabled": false,
